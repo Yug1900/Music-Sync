@@ -23,7 +23,7 @@ Choose **S — Start** to run the timeline from beginning to end:
 
 **Configuration → Preview & matching → Review → Convert & import → Verify.**
 
-Start creates a missing configuration file and prompts for the required values. It reuses existing settings and asks only for missing values. The password prompt is hidden; discovered Apple Music locations are offered for you to confirm. Configuration remains an editable script with its examples and comments preserved. Copy-to-media confirmation is required before continuing. The same playlist snapshot is used throughout preview, reconciliation, review and import.
+Start creates a missing JSON configuration file and guides you through seven preparation steps, explaining what to do before each prompt. This includes creating and testing a dedicated Navidrome account, preparing its playlist, mapping the SMB library, and checking Apple Music's settings. It reuses existing settings and asks only for missing values. The password prompt is hidden; discovered Apple Music locations are offered for you to confirm. Examples stay in the JSON `_help` section. The same playlist snapshot is used throughout preview, reconciliation, review and import.
 
 The menu adapts on every redraw: **Create config** appears only when the file is missing; **Edit config** appears only when it exists. **Advanced actions** reveals individual steps and shortcut installation after a config exists. Opening the menu itself performs no workflow work. Actions return to the menu when finished, including after an error. Changing the configuration path affects the current menu session only.
 
@@ -43,17 +43,21 @@ For manual configuration instead:
 
 ```powershell
 ./Music-Sync.ps1 Setup
-notepad "$env:LOCALAPPDATA\Music-Sync\Music-Sync.Config.ps1"
+notepad "$env:LOCALAPPDATA\Music-Sync\Music-Sync.Config.json"
 ```
 
-Setup creates an account-restricted, **editable PowerShell configuration script**. It never overwrites an existing configuration. Every option has comments or examples in [Music-Sync.Config.example.ps1](Music-Sync.Config.example.ps1). Do not add credentials to the committed example. Configuration scripts are executable code; load only your own trusted file.
+Setup creates an account-restricted, **editable JSON configuration file**. It never overwrites an existing configuration. Every option has notes or examples in the `_help` section of [Music-Sync.Config.example.json](Music-Sync.Config.example.json). Do not add credentials to the committed example. Configuration is parsed as data, never executed. Use JSON `true`/`false`, double-quoted strings, and escaped backslashes such as `"M:\\Music"`. Windows environment variables in path fields, such as `%LOCALAPPDATA%`, are expanded; credential strings remain literal.
+
+See the [step-by-step setup guide](SETUP.md) for what to prepare at each prompt. The same instructions appear in the terminal as Start asks for missing settings.
+
+Earlier versions used `.ps1` for editable settings and examples. Start/Setup can migrate a sibling `Music-Sync.Config.ps1` into `Music-Sync.Config.json` without executing it, preserving the original. Migration accepts literal template settings and the previous default path expressions. Custom scripts containing other logic are rejected; copy their values manually into JSON. An explicitly supplied `.ps1` path is redirected to its `.json` counterpart by the entry script. Reinstall older shortcuts to update their stored path.
 
 Fill in:
 
 1. Navidrome URL, dedicated username/password, and exact playlist name. Playlist names are case-sensitive and receive no Unicode normalization.
 2. The source root and path prefix mapping. For API path `/music/Artist/Album/01.flac`, setting `Root = 'M:\Music'` and `ApiPathPrefix = '/music/'` resolves to `M:\Music\Artist\Album\01.flac`. With an empty prefix, API paths must already be relative to the source root. Absolute paths, traversal, and reparse points are rejected.
 3. Active Apple Music import/media directories. On the development machine, candidates were `C:\Users\euper\Music\Apple Music\Media` and its `Automatically Add to Apple Music` subfolder. Verify your active settings; these paths are not hardcoded.
-4. Check Apple Music **Settings > Files > Copy files to Media folder when adding to library**, then set `CopySettingConfirmed = $true`. Setup prints an installed application launch target when it can discover one. Configure `LaunchTarget`, or open Apple Music before a run.
+4. Check Apple Music **Settings > Files > Copy files to Media folder when adding to library**, then confirm it in the wizard or set `"CopySettingConfirmed": true`. Setup discovers an installed application launch target when possible; otherwise open Apple Music before a run.
 
 The configured source, managed media, workspace, reports, and state directories must be separate trees. The import directory must be beneath the media root. Run under your regular account so mapped drives and Apple Music are available.
 
@@ -87,7 +91,7 @@ After a successful first import:
 ./Music-Sync.ps1 Setup -InstallShortcut
 ```
 
-The shortcut runs the guided Start workflow, opens progress in PowerShell and pauses at the final summary. It targets a validated standalone PowerShell 7 installation and refuses to depend on the Codex bundled runtime. You can still run `./Music-Sync.ps1 Sync` for the original direct workflow. Use `-ConfigPath 'C:\path\Music-Sync.Config.ps1'` for a different protected configuration.
+The shortcut runs the guided Start workflow, opens progress in PowerShell and pauses at the final summary. It targets a validated standalone PowerShell 7 installation and refuses to depend on the Codex bundled runtime. You can still run `./Music-Sync.ps1 Sync` for the original direct workflow. Use `-ConfigPath 'C:\path\Music-Sync.Config.json'` for a different protected configuration.
 
 When preparation is complete, open Apple Devices, check its selection/capacity, and **press Sync manually**. The program does not check iPod capacity or change Apple Devices selections.
 
@@ -114,13 +118,13 @@ Changing the server or Apple Music destination paths requires explicit state mig
 ./tests/Test-Setup.ps1
 ```
 
-The dependency-free test harness generates real short FLACs and ALACs with FFmpeg under ignored `.test-work` folders. It covers conversion/artwork, matching, hashes, journal persistence, locks, interrupted handoffs, simulated imports, partial/delayed imports, repeat-run duplicate prevention, failed-worker isolation, configuration guards, the Subsonic request contract, and the guided single-snapshot timeline. Menu/setup tests cover dynamic choices, dispatch, approval cancellation, setup resumption, protected atomic config updates, password escaping, and preservation of examples/comments. Tests never touch the configured real library, start Apple Music, or contact your server. Pass `-KeepArtifacts` to the audio test harness to inspect fixtures.
+The dependency-free test harness generates real short FLACs and ALACs with FFmpeg under ignored `.test-work` folders. It covers conversion/artwork, matching, hashes, journal persistence, locks, interrupted handoffs, simulated imports, partial/delayed imports, repeat-run duplicate prevention, failed-worker isolation, configuration guards, the Subsonic request contract, and the guided single-snapshot timeline. Menu/setup tests cover dynamic choices, dispatch, approval cancellation, numbered guidance, setup resumption, protected atomic JSON updates, literal credentials, preserved examples, and legacy migration without script execution. Tests never touch the configured real library, start Apple Music, or contact your server. Pass `-KeepArtifacts` to the audio test harness to inspect fixtures.
 
 Real SMB mappings, installed-server behavior, Apple Music launching/import consumption, standalone shortcut execution, and manual iPod sync still require local setup and a separately approved live test.
 
 ## Specification and references
 
-The original [specification](navidrome-apple-music-ipod-sync-spec.md) is retained unchanged as requirements history. Approved implementation choices are recorded in this README and the example configuration: PowerShell 7, script-editable settings, console review/text reports, SHA-256 artifact checks, four-minute wait, two-second matching tolerance, and the documented defaults.
+The original [specification](navidrome-apple-music-ipod-sync-spec.md) is retained unchanged as requirements history. Approved implementation choices are recorded in this README and the example configuration: PowerShell 7, editable JSON settings, console review/text reports, SHA-256 artifact checks, four-minute wait, two-second matching tolerance, and the documented defaults.
 
 - [Navidrome Subsonic API compatibility](https://www.navidrome.org/docs/developers/subsonic-api/)
 - [Subsonic API authentication](https://www.subsonic.org/pages/api.jsp)

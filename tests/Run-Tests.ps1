@@ -16,7 +16,7 @@ function Assert-Throws([scriptblock] $Action, [string] $Pattern) {
 }
 function New-Fixture([string] $Name) {
     $root = Join-Path $script:TestRoot $Name
-    $config = & (Join-Path $PSScriptRoot '../Music-Sync.Config.example.ps1')
+    $config = Get-Content (Join-Path $PSScriptRoot '../Music-Sync.Config.example.json') -Raw | ConvertFrom-Json -AsHashtable
     $config.Navidrome.Url = 'https://fixture.invalid'; $config.Navidrome.Username = 'fixture-user'; $config.Navidrome.Password = 'fixture-secret'
     $config.PlaylistName = 'iPod'; $config.Source.Root = Join-Path $root 'source'
     $config.AppleMusic.MediaFolder = Join-Path $root 'media'
@@ -49,6 +49,9 @@ try {
     Write-Host 'Configuration and filesystem guards'
     $c = New-Fixture 'guards'
     Assert-Configuration $c
+    $c.AppleMusic.CopySettingConfirmed = 'false'
+    Assert-Throws { Assert-Configuration $c } '*JSON boolean*'
+    $c.AppleMusic.CopySettingConfirmed = $true
     Assert ((Resolve-SourcePath 'Artist/01 Song.flac' $c) -like '*Artist*01 Song.flac') 'Relative source mapping'
     Assert-Throws { Resolve-SourcePath '../escape.flac' $c } '*escapes*'
     Assert-Throws { Resolve-SourcePath 'C:/outside.flac' $c } '*relative*'
@@ -139,12 +142,9 @@ try {
     Write-Host 'Coordinator integration with simulated Navidrome and Apple Music'
     $c = New-Fixture 'integration'
     $source = Join-Path $c.Source.Root '01 Song.flac'; New-Audio $source 16 -Artwork
-    $configPath = Join-Path ([IO.Path]::GetDirectoryName($c.Source.Root)) 'Music-Sync.Config.ps1'
+    $configPath = Join-Path ([IO.Path]::GetDirectoryName($c.Source.Root)) 'Music-Sync.Config.json'
     # Test config is local, ignored and protected exactly like production configuration.
-    $serialized = [Management.Automation.PSSerializer]::Serialize($c)
-    $escaped = $serialized.Replace("'", "''")
-    Set-Content -LiteralPath $configPath -Value ("[System.Management.Automation.PSSerializer]::Deserialize('" + $escaped + "')")
-    Set-PrivateAcl $configPath
+    Write-PrivateJson $configPath $c
     $module = Get-Module MusicSync
     & $module {
         $script:FixtureWaits = 0

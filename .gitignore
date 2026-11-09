@@ -1,5 +1,7 @@
 # Real configuration, credentials and runtime data must stay local.
 Music-Sync.Config.ps1
+Music-Sync.Config.json
+*.local.json
 *.local.ps1
 state/
 work/

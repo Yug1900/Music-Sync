@@ -1,0 +1,53 @@
+{
+  "_help": {
+    "setup": "Run ./Music-Sync.ps1 and choose Start. Guided setup creates and fills a protected local copy of this JSON file.",
+    "editing": "JSON uses double quotes, true/false, and doubled backslashes in Windows paths. These _help notes are ignored by the workflow.",
+    "credentials": "Use a dedicated non-admin Navidrome user with a password and access to the selected library and playlist. Never commit your real config.",
+    "Navidrome.Url": "Example: https://music.example.net (server base URL, not a playlist/share link).",
+    "Navidrome.AuthMode": "TokenPassword uses Subsonic MD5(password + fresh salt), verified against your server. HTTP requires explicit AllowHttp opt-in.",
+    "PlaylistName": "Example: iPod. Exact, case-sensitive name; exactly one playlist must match for this account.",
+    "Source.Root": "Example JSON value: M:\\Music. Choose the mapped SMB folder containing your original FLAC library.",
+    "Source.ApiPathPrefix": "Example: /music/ maps /music/Artist/Album/01.flac beneath Source.Root. Empty means the API path is already relative.",
+    "AppleMusic.MediaFolder": "Check Apple Music > Settings > Files for the active managed-media folder. Example: C:\\Users\\YourName\\Music\\Apple Music\\Media.",
+    "AppleMusic.ImportFolder": "Select its existing Automatically Add to Apple Music subfolder.",
+    "AppleMusic.CopySettingConfirmed": "Set true only after enabling Copy files to Media folder when adding to library in Apple Music > Settings > Files.",
+    "AppleMusic.LaunchTarget": "Setup discovers the installed app when possible. Empty means open Apple Music yourself. Advanced example: shell:AppsFolder\\<installed-package-family>!App.",
+    "AppleMusic.WaitSeconds": "180–300 seconds; one wait per batch. Default: 240.",
+    "Tools": "Executable names on PATH, or full paths. Example: C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe.",
+    "Matching": "Track tags use Unicode NFC, trimmed/collapsed whitespace and case-insensitive comparison; default duration tolerance is 2 seconds. Playlist names always match exactly.",
+    "Paths": "Windows environment variables such as %LOCALAPPDATA% are expanded in paths only. An empty Shortcut uses your Windows Desktop folder.",
+    "Processing": "CopyWorkers currently supports 1; TranscodeWorkers supports 1–8. ReserveGiB is additional to estimated batch needs. Report retention never expires recovery artifacts."
+  },
+  "Navidrome": {
+    "Url": "",
+    "Username": "",
+    "Password": "",
+    "AuthMode": "TokenPassword",
+    "AllowHttp": false,
+    "TimeoutSeconds": 30
+  },
+  "PlaylistName": "",
+  "Source": { "Root": "", "ApiPathPrefix": "" },
+  "AppleMusic": {
+    "ImportFolder": "",
+    "MediaFolder": "",
+    "CopySettingConfirmed": false,
+    "LaunchTarget": "",
+    "ProcessName": "AppleMusic",
+    "WaitSeconds": 240
+  },
+  "Tools": { "FFmpeg": "ffmpeg.exe", "FFprobe": "ffprobe.exe" },
+  "Matching": {
+    "DurationToleranceSeconds": 2.0,
+    "UnicodeNormalization": "FormC",
+    "IgnoreCase": true,
+    "CollapseWhitespace": true
+  },
+  "Paths": {
+    "StateFile": "%LOCALAPPDATA%\\Music-Sync\\state\\state.json",
+    "Workspace": "%LOCALAPPDATA%\\Music-Sync\\work",
+    "Reports": "%LOCALAPPDATA%\\Music-Sync\\reports",
+    "Shortcut": ""
+  },
+  "Processing": { "CopyWorkers": 1, "TranscodeWorkers": 2, "ReserveGiB": 2, "ReportRetentionDays": 30 }
+}

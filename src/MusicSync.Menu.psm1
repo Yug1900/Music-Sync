@@ -54,12 +54,13 @@ The menu adapts:
   Start checks incomplete existing configuration as well as missing files.
 
 Configuration:
-  By default: %LOCALAPPDATA%\Music-Sync\Music-Sync.Config.ps1
-  All options are editable in that script with comments and examples, including
+  By default: %LOCALAPPDATA%\Music-Sync\Music-Sync.Config.json
+  All options are editable as JSON, with examples in the _help section, including
   the server URL/account, exact playlist name, SMB mapping, Apple Music folders,
   tool paths, wait time, matching tolerance, workers and report retention.
   Keep the readable credential file local and protected. The menu shows its
   location, never its contents. Option 9 changes the path for this session.
+  Old template-style .ps1 settings are migrated as data; scripts are not run.
 
 What live Sync does:
   Snapshot the playlist once; skip confirmed music; copy eligible FLACs locally;
@@ -87,7 +88,7 @@ Direct command equivalents (PowerShell 7):
   ./Music-Sync.ps1 Setup -InstallShortcut   # Install guided-Start shortcut
   ./Music-Sync.ps1 Help                      # This guide
   ./Music-Sync.ps1 -?                        # PowerShell parameter help
-  ./Music-Sync.ps1 -ConfigPath 'C:\MyConfig\Music-Sync.Config.ps1'
+  ./Music-Sync.ps1 -ConfigPath 'C:\MyConfig\Music-Sync.Config.json'
 
 An action failure returns you to the menu so you can fix configuration or try
 another action. Ctrl+C stops the current operation; journal recovery applies.
@@ -137,7 +138,10 @@ function Show-MusicSyncMenu {
         if ($option.Command -eq 'ConfigPath') {
             $path = Read-MusicSyncInput 'Configuration path (blank keeps the current path)'
             if (-not [string]::IsNullOrWhiteSpace($path)) {
-                try { $ConfigPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path.Trim().Trim('"')) }
+                try {
+                    $ConfigPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path.Trim().Trim('"'))
+                    if ([IO.Path]::GetExtension($ConfigPath) -ieq '.ps1') { $ConfigPath = [IO.Path]::ChangeExtension($ConfigPath, '.json') }
+                }
                 catch { Write-Host 'Invalid file path. The configuration path was not changed.' -ForegroundColor Yellow }
             }
             continue

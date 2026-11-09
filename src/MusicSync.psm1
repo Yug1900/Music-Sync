@@ -37,7 +37,7 @@ function Set-PrivateAcl([string] $Path) {
     $acl.SetOwner($sid)
     $acl.SetAccessRuleProtection($true, $false)
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
-    Set-Acl -LiteralPath $Path -AclObject $acl
+    [IO.FileSystemAclExtensions]::SetAccessControl([IO.FileInfo]::new($Path), $acl)
 }
 
 function Assert-PrivateAcl([string] $Path) {
@@ -55,9 +55,83 @@ function Assert-PrivateAcl([string] $Path) {
 
 function Read-Configuration([string] $Path) {
     Assert-PrivateAcl $Path
-    try { $config = & $Path } catch { throw 'Cannot load configuration. Check PowerShell syntax without publishing the credential file.' }
-    if ($config -isnot [hashtable]) { throw 'Configuration must return one hashtable.' }
+    if ([IO.Path]::GetExtension($Path) -ine '.json') { throw 'Configuration must be JSON. Choose Start with a .json config path to safely migrate a previous .ps1 file.' }
+    try { $config = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable }
+    catch { throw 'Cannot load configuration JSON. Check quotes, commas and escaped backslashes without publishing the credential file.' }
+    if ($config -isnot [System.Collections.IDictionary]) { throw 'Configuration must contain one JSON object.' }
+    # Only paths expand environment variables; credentials are always literal data.
+    foreach ($section in @('Paths','Tools','Source','AppleMusic')) {
+        if (-not $config.Contains($section)) { throw "Configuration section is missing: $section" }
+        foreach ($key in @($config[$section].Keys)) {
+            if ($config[$section][$key] -is [string] -and
+                ($section -in @('Paths','Tools') -or $key -in @('Root','MediaFolder','ImportFolder'))) {
+                $config[$section][$key] = [Environment]::ExpandEnvironmentVariables($config[$section][$key])
+            }
+        }
+    }
+    if (-not $config.Paths.Shortcut) { $config.Paths.Shortcut = [IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Music Sync.lnk') }
     $config
+}
+
+function Read-LegacyLiteral($Ast, [string] $Key = '') {
+    # Parse legacy templates as data. Never invoke, dot-source or compile their contents.
+    if ($Ast -is [Management.Automation.Language.ScriptBlockAst]) {
+        if ($Ast.BeginBlock -or $Ast.ProcessBlock -or $Ast.ParamBlock -or $Ast.EndBlock.Statements.Count -ne 1) { throw 'Legacy config contains script logic.' }
+        return Read-LegacyLiteral $Ast.EndBlock.Statements[0] $Key
+    }
+    if ($Ast -is [Management.Automation.Language.StatementBlockAst]) {
+        if ($Ast.Statements.Count -ne 1) { throw 'Legacy config contains script logic.' }
+        return Read-LegacyLiteral $Ast.Statements[0] $Key
+    }
+    if ($Ast -is [Management.Automation.Language.PipelineAst] -and $Ast.PipelineElements.Count -eq 1) {
+        return Read-LegacyLiteral $Ast.PipelineElements[0] $Key
+    }
+    if ($Ast -is [Management.Automation.Language.CommandExpressionAst]) { return Read-LegacyLiteral $Ast.Expression $Key }
+    if ($Ast -is [Management.Automation.Language.HashtableAst]) {
+        $result = @{}
+        foreach ($pair in $Ast.KeyValuePairs) {
+            if ($pair.Item1 -isnot [Management.Automation.Language.StringConstantExpressionAst]) { throw 'Legacy config uses a dynamic key.' }
+            $name = $pair.Item1.Value
+            $result[$name] = Read-LegacyLiteral $pair.Item2 $(if ($Key) { "$Key.$name" } else { $name })
+        }
+        return $result
+    }
+    if ($Ast -is [Management.Automation.Language.StringConstantExpressionAst] -or $Ast -is [Management.Automation.Language.ConstantExpressionAst]) { return $Ast.Value }
+    if ($Ast -is [Management.Automation.Language.VariableExpressionAst] -and $Ast.VariablePath.UserPath -in @('true','false')) { return $Ast.VariablePath.UserPath -ieq 'true' }
+    if ($Ast -is [Management.Automation.Language.ExpandableStringExpressionAst]) {
+        foreach ($expression in $Ast.NestedExpressions) {
+            if ($expression -isnot [Management.Automation.Language.VariableExpressionAst] -or $expression.VariablePath.UserPath -notin @('env:LOCALAPPDATA','env:USERPROFILE')) { throw 'Legacy config contains an unsupported expression.' }
+        }
+        $value = $Ast.Value
+        $value = $value.Replace('$env:LOCALAPPDATA', $env:LOCALAPPDATA).Replace('$env:USERPROFILE', $env:USERPROFILE)
+        return $value
+    }
+    $oldDesktop = "[IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Music Sync.lnk')"
+    if ($Key -eq 'Paths.Shortcut' -and $Ast.Extent.Text.Replace(' ', '') -ceq $oldDesktop.Replace(' ', '')) {
+        return [IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Music Sync.lnk')
+    }
+    throw 'Legacy config contains script logic. Copy settings manually into the JSON example; the old script will not be executed.'
+}
+
+function Convert-LegacyConfiguration([string] $Path) {
+    Assert-PrivateAcl $Path
+    $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$errors)
+    if ($errors.Count) { throw 'Legacy config cannot be parsed. Copy settings manually into the JSON example.' }
+    Read-LegacyLiteral $ast
+}
+
+function Write-PrivateJson([string] $Path, $Data) {
+    $temp = $Path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllBytes($temp, [byte[]]::new(0)); Set-PrivateAcl $temp
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($Data | ConvertTo-Json -Depth 40))
+        $stream = [IO.FileStream]::new($temp, 'Open', 'Write', 'None')
+        try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+        if (Test-Path -LiteralPath $Path) { Assert-PrivateAcl $Path; [IO.File]::Replace($temp, $Path, [NullString]::Value) }
+        else { [IO.File]::Move($temp, $Path) }
+        Assert-PrivateAcl $Path
+    } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force } }
 }
 
 function Invoke-Tool([string] $Executable, [string[]] $Arguments) {
@@ -372,11 +446,17 @@ function Convert-Track([string] $InputPath, [string] $OutputPath, [hashtable] $C
 }
 
 function Assert-Configuration([hashtable] $Config) {
+    foreach ($setting in @(
+        @{Section='Navidrome';Key='AllowHttp'}, @{Section='AppleMusic';Key='CopySettingConfirmed'},
+        @{Section='Matching';Key='IgnoreCase'}, @{Section='Matching';Key='CollapseWhitespace'}
+    )) {
+        if ($Config[$setting.Section][$setting.Key] -isnot [bool]) { throw "$($setting.Section).$($setting.Key) must be a JSON boolean (true or false), without quotes." }
+    }
     foreach ($value in @($Config.Navidrome.Url, $Config.Navidrome.Username, $Config.Navidrome.Password, $Config.PlaylistName,
         $Config.Source.Root, $Config.AppleMusic.ImportFolder, $Config.AppleMusic.MediaFolder,
         $Config.Paths.StateFile, $Config.Paths.Workspace, $Config.Paths.Reports)) {
         if ([string]::IsNullOrWhiteSpace($value) -or $value -match 'example\.(net|com)|<[^>]+>') {
-            throw 'Required configuration is empty or still contains an example placeholder. Edit your local Config.ps1.'
+            throw 'Required configuration is empty or still contains an example placeholder. Edit your local Config.json or choose Start for guided setup.'
         }
     }
     $uri = $null
@@ -445,14 +525,22 @@ function Assert-DiskSpace([object[]] $Records, [hashtable] $Config) {
 function Initialize-MusicSync([string] $ConfigPath, [string] $ScriptPath, [switch] $InstallShortcut, [switch] $Quiet) {
     Assert-Runtime
     $ConfigPath = Get-FullPath $ConfigPath
+    if ([IO.Path]::GetExtension($ConfigPath) -ine '.json') { throw 'Choose a .json configuration path. The previous .ps1 file is preserved and can be migrated by Start.' }
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($ConfigPath))
     if (-not (Test-Path -LiteralPath $ConfigPath)) {
-        Copy-Item -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($ScriptPath)) 'Music-Sync.Config.example.ps1') -Destination $ConfigPath
+        $template = Get-Content -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($ScriptPath)) 'Music-Sync.Config.example.json') -Raw | ConvertFrom-Json -AsHashtable
+        $legacyPath = [IO.Path]::ChangeExtension($ConfigPath, '.ps1')
+        if (Test-Path -LiteralPath $legacyPath -PathType Leaf) {
+            $old = Convert-LegacyConfiguration $legacyPath
+            foreach ($key in $old.Keys) { $template[$key] = $old[$key] }
+            Write-Host 'Migrated previous settings into JSON without executing the old script. The original is preserved.'
+        }
+        Write-PrivateJson $ConfigPath $template
     }
     Set-PrivateAcl $ConfigPath
     if (-not $Quiet) {
     Write-Host "Edit configuration: $ConfigPath"
-    Write-Host 'Fill required values. Check Apple Music > Settings > Files, then set CopySettingConfirmed = $true.'
+    Write-Host 'Choose Start for guided setup, or edit JSON values. CopySettingConfirmed uses true/false.'
     Write-Host 'No connection, library or import settings have been changed.'
     try {
         Get-StartApps | Where-Object Name -match '^Apple Music$' | ForEach-Object { Write-Host ("LaunchTarget candidate: shell:AppsFolder\" + $_.AppID) }
@@ -796,7 +884,7 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         }
         Save-SyncState $state $config.Paths.StateFile
         if (-not $records.Count) { Write-Host 'No safely eligible missing tracks.'; $counts.Cleanup = Remove-EmptyWorkDirectories $config; return }
-        if (-not $config.AppleMusic.CopySettingConfirmed) { throw 'Verify Apple Music copy-to-media setting, then set CopySettingConfirmed = $true.' }
+        if (-not $config.AppleMusic.CopySettingConfirmed) { throw 'Verify Apple Music copy-to-media setting, then set CopySettingConfirmed to true in JSON.' }
         if (-not $state.CopyBehaviorValidated -and -not $ApproveFirstImport) {
             if ($Command -eq 'Start') {
                 if (-not (Request-FirstImportApproval)) { $counts.Warnings += 'First live import cancelled; no new audio copied or submitted.'; return }

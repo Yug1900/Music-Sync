@@ -19,7 +19,7 @@ function Invoke-MenuFixture([object[]] $Answers, [switch] $FailFirst, [switch] $
         }
     } $Answers
     $calls = [Collections.Generic.List[object]]::new()
-    $configPath = $(if ($ConfigExists) { Join-Path $PSScriptRoot '../Music-Sync.Config.example.ps1' } else { 'C:\fixture\missing-config.ps1' })
+    $configPath = $(if ($ConfigExists) { Join-Path $PSScriptRoot '../Music-Sync.Config.example.json' } else { 'C:\fixture\missing-config.json' })
     $action = {
         param($request)
         $calls.Add($request.Clone())
@@ -45,10 +45,10 @@ try {
     Assert (@($result.Calls | Where-Object ApproveFirstImport).Count -eq 0) 'Normal Sync never approves first import'
     $result = Invoke-MenuFixture @('A','7','','7','import','7','IMPORT','0') -ConfigExists
     Assert ($result.Calls.Count -eq 1 -and $result.Calls[0].Command -eq 'Sync' -and $result.Calls[0].ApproveFirstImport) 'Only exact explicit IMPORT approves a live import'
-    $result = Invoke-MenuFixture @('9','C:\alternate\config.ps1','S','0')
-    Assert ($result.Calls[0].ConfigPath -eq 'C:\alternate\config.ps1') 'Changed config path used by subsequent action'
+    $result = Invoke-MenuFixture @('9','C:\alternate\config.json','S','0')
+    Assert ($result.Calls[0].ConfigPath -eq 'C:\alternate\config.json') 'Changed config path used by subsequent action'
     $result = Invoke-MenuFixture @('9','','S','0')
-    Assert ($result.Calls[0].ConfigPath -eq 'C:\fixture\missing-config.ps1') 'Blank config path preserves current setting'
+    Assert ($result.Calls[0].ConfigPath -eq 'C:\fixture\missing-config.json') 'Blank config path preserves current setting'
     $result = Invoke-MenuFixture @('S','S','0') -FailFirst
     Assert ($result.Calls.Count -eq 2 -and $result.Transcript -match 'Fixture action failed') 'Action error returns to menu for another choice'
     $result = Invoke-MenuFixture @()
@@ -59,7 +59,7 @@ try {
     $info.FileName = (Get-Process -Id $PID).Path
     $info.UseShellExecute = $false; $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
-    foreach ($arg in @('-NoProfile','-File',(Join-Path $PSScriptRoot '../Music-Sync.ps1'),'-ConfigPath','C:\does-not-exist\config.ps1')) { [void]$info.ArgumentList.Add($arg) }
+    foreach ($arg in @('-NoProfile','-File',(Join-Path $PSScriptRoot '../Music-Sync.ps1'),'-ConfigPath','C:\does-not-exist\config.json')) { [void]$info.ArgumentList.Add($arg) }
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
     try {
         [void]$process.Start()
@@ -72,7 +72,7 @@ try {
     } finally { $process.Dispose() }
 
     $testDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ('../.test-work/menu-' + [Guid]::NewGuid().ToString('N'))))
-    $testConfig = Join-Path $testDirectory 'Music-Sync.Config.ps1'
+    $testConfig = Join-Path $testDirectory 'Music-Sync.Config.json'
     try {
         $info.ArgumentList[$info.ArgumentList.Count - 1] = $testConfig
         $process = [Diagnostics.Process]::new(); $process.StartInfo = $info

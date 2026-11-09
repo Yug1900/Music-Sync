@@ -10,7 +10,7 @@ Start creates/completes configuration and advances through matching, review and 
 .PARAMETER Command
 Menu (default), Start (guided workflow), Help, Setup, DryRun, Reconcile, Review or Sync.
 .PARAMETER ConfigPath
-Trusted, account-restricted PowerShell configuration script. Editable with examples.
+Account-restricted JSON configuration. Editable with examples in its _help section.
 .PARAMETER ApproveFirstImport
 Explicitly approve the first live import. Use with Sync or Start.
 .PARAMETER InstallShortcut
@@ -32,7 +32,7 @@ param(
     [Parameter(Position = 0)]
     [ValidateSet('Menu', 'Start', 'Help', 'Setup', 'Reconcile', 'DryRun', 'Sync', 'Review')]
     [string] $Command = 'Menu',
-    [string] $ConfigPath = (Join-Path $env:LOCALAPPDATA 'Music-Sync/Music-Sync.Config.ps1'),
+    [string] $ConfigPath = (Join-Path $env:LOCALAPPDATA 'Music-Sync/Music-Sync.Config.json'),
     [switch] $ApproveFirstImport,
     [switch] $InstallShortcut,
     [switch] $Pause
@@ -42,6 +42,10 @@ if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion.Major -lt
 }
 $ErrorActionPreference = 'Stop'
 try {
+    if ([IO.Path]::GetExtension($ConfigPath) -ieq '.ps1') {
+        $ConfigPath = [IO.Path]::ChangeExtension($ConfigPath, '.json')
+        Write-Host 'Using JSON configuration. Start/Setup can migrate the previous file without executing it.'
+    }
     if ($ApproveFirstImport -and $Command -notin @('Sync','Start')) { throw 'Use -ApproveFirstImport with Sync or Start, or approve it inside the workflow.' }
     if ($InstallShortcut -and $Command -ne 'Setup') { throw 'Use -InstallShortcut with the explicit Setup command, or choose it inside the menu.' }
     Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Menu.psm1') -Force
