@@ -26,6 +26,7 @@ function Get-MusicSyncMenuOptions([bool] $ConfigExists = $false, [bool] $Advance
         @{ Key = '8'; Command = 'Shortcut'; Group = 'TOOLS'; Title = 'Desktop shortcut'; Description = 'Install a one-click Sync launcher.' }
         }
         if ($ConfigExists) {
+        @{ Key = 'D'; Command = 'CheckDuplicates'; Group = 'TOOLS'; Title = 'Check for duplicates'; Description = 'Scan Apple Music separately; report only.' }
         @{ Key = 'A'; Command = 'Advanced'; Group = 'TOOLS'; Title = $(if ($Advanced) { 'Hide advanced' } else { 'Advanced actions' }); Description = 'Run individual steps or install a shortcut.' }
         }
         @{ Key = '9'; Command = 'ConfigPath'; Group = 'TOOLS'; Title = 'Choose config file'; Description = 'Use another trusted config this session.' }
@@ -80,6 +81,15 @@ Recovery and review:
   retry: doing so can lose duplicate-prevention evidence. Confirmed Apple Music
   and iPod tracks are never automatically replaced or deleted.
 
+Check for duplicates (D):
+  A separate, read-only scan of the configured Apple Music managed-media folder,
+  excluding the automatic import folder. Compare artist, album, title, duration
+  and available track/disc numbers. Save potential duplicates and file paths to
+  text/JSON reports for manual review. No files are removed or imported, no sync
+  state is read or changed, and no Navidrome connection or source drive is needed.
+  Only local downloaded files in that folder are scanned; cloud-only songs and
+  files outside it are not included. Scan warnings mean results are incomplete.
+
 Direct command equivalents (PowerShell 7):
   ./Music-Sync.ps1                           # This interactive menu
   ./Music-Sync.ps1 Start                     # Guided workflow, start to finish
@@ -87,6 +97,7 @@ Direct command equivalents (PowerShell 7):
   ./Music-Sync.ps1 DryRun                    # Preview without importing
   ./Music-Sync.ps1 Reconcile                 # Save existing matches
   ./Music-Sync.ps1 Review                    # Review candidates in terminal
+  ./Music-Sync.ps1 CheckDuplicates           # Standalone Apple Music scan
   ./Music-Sync.ps1 Sync                      # Normal live run
   ./Music-Sync.ps1 Sync -ApproveFirstImport  # Explicit first live import
   ./Music-Sync.ps1 Setup -InstallShortcut   # Install guided-Start shortcut

@@ -5,6 +5,9 @@ $script:ModuleFile = $PSCommandPath
 $script:DiagnosticsEnabled = $false
 $script:DiagnosticsConfig = $null
 $script:DiagnosticClock = [Diagnostics.Stopwatch]::new()
+if (-not ('MusicSync.Mp4Metadata' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'Mp4Metadata.cs')
+}
 
 function Set-MusicSyncDiagnostics([bool] $Enabled, [hashtable] $Config = $null) {
     $script:DiagnosticsEnabled = $Enabled
@@ -191,7 +194,7 @@ function Get-MediaInfo([string] $Path, [hashtable] $Config) {
     elseif ($data.format.ContainsKey('duration')) { $duration = [double]::Parse([string]$data.format.duration, [Globalization.CultureInfo]::InvariantCulture) }
     $art = @($data.streams | Where-Object { $_.codec_type -eq 'video' -and $_.disposition.attached_pic -eq 1 })
     @{
-        Path = $Path; Codec = $audio[0].codec_name; Bits = $bits
+        Path = $Path; Size = (Get-Item -LiteralPath $Path).Length; Codec = $audio[0].codec_name; Bits = $bits
         Rate = [int]$audio[0].sample_rate; Channels = [int]$audio[0].channels
         Duration = $duration; Tags = $tags; Artwork = $art.Count -gt 0
         ArtworkIndex = $(if ($art.Count) { [int]$art[0].index } else { -1 })
@@ -350,6 +353,22 @@ function Read-SyncState([string] $Path, [hashtable] $Config) {
     $state
 }
 
+function Write-SyncStateReplacement([string] $Temp, [string] $Path) {
+    for ($attempt = 0; ; $attempt++) {
+        try { [IO.File]::Replace($Temp, $Path, $Path + '.bak', $true); return }
+        catch {
+            # Windows readers/antivirus can briefly deny delete sharing. These
+            # errors leave both original names intact, so an atomic retry is safe.
+            $failure = $_.Exception
+            while ($failure.InnerException) { $failure = $failure.InnerException }
+            $code = $failure.HResult -band 0xFFFF
+            if ($code -notin @(32,33,1175) -or $attempt -ge 20) { throw }
+            Write-SyncDiagnostic "[journal] State file temporarily locked; retry $($attempt + 1)"
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
+
 function Save-SyncState([hashtable] $State, [string] $Path) {
     $directory = [IO.Path]::GetDirectoryName((Get-FullPath $Path))
     [void][IO.Directory]::CreateDirectory($directory)
@@ -357,7 +376,7 @@ function Save-SyncState([hashtable] $State, [string] $Path) {
     $bytes = [Text.Encoding]::UTF8.GetBytes(($State | ConvertTo-Json -Depth 60))
     $stream = [IO.FileStream]::new($temp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-    if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($temp, $Path, $Path + '.bak', $true) }
+    if (Test-Path -LiteralPath $Path) { Write-SyncStateReplacement $temp $Path }
     else { [IO.File]::Move($temp, $Path) }
     Write-SyncDiagnostic "[journal] Saved $($State.Tracks.Count) track records: $Path"
 }
@@ -453,9 +472,19 @@ function Get-TranscodeArguments([hashtable] $Source, [string] $InputPath, [strin
     $args + @('-f','ipod',$OutputPath)
 }
 
-function Assert-Decodable([string] $Path, [hashtable] $Config) {
-    $result = Invoke-Tool $Config.Tools.FFmpeg @('-hide_banner','-nostdin','-v','error','-xerror','-i',$Path,'-map','0:a:0','-f','null','-')
+function Assert-Decodable([string] $Path, [hashtable] $Config, [double] $ExpectedDuration = 0) {
+    $result = Invoke-Tool $Config.Tools.FFmpeg @('-hide_banner','-nostdin','-v','error','-xerror','-nostats','-progress','pipe:1','-i',$Path,'-map','0:a:0','-f','null','-')
     if ($result.ExitCode -ne 0) { throw "Audio decode validation failed: $($result.Error)" }
+    if ($ExpectedDuration -gt 0) {
+        $times = [regex]::Matches($result.Output, '(?m)^out_time_us=(\d+)\r?$')
+        if (-not $times.Count) { throw 'Audio decode validation did not report a duration.' }
+        $decoded = [double]::Parse($times[$times.Count - 1].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) / 1000000
+        if ([Math]::Abs($decoded - $ExpectedDuration) -gt 0.1) {
+            $actual = $decoded.ToString('F3', [Globalization.CultureInfo]::InvariantCulture)
+            $declared = $ExpectedDuration.ToString('F3', [Globalization.CultureInfo]::InvariantCulture)
+            throw "Decoded duration ($actual s) differs from source header ($declared s). Inspect the original FLAC for truncation or incorrect duration metadata."
+        }
+    }
 }
 
 function Assert-ConvertedMedia([hashtable] $Source, [string] $Path, [hashtable] $Config) {
@@ -476,22 +505,40 @@ function Assert-ConvertedMedia([hashtable] $Source, [string] $Path, [hashtable] 
     $output
 }
 
+function Complete-Mp4Metadata([hashtable] $Source, [string] $Path, [hashtable] $Config) {
+    $output = Get-MediaInfo $Path $Config
+    $missing = [Collections.Generic.Dictionary[string,string]]::new()
+    foreach ($key in @($Source.Tags.Keys | Sort-Object)) {
+        if ($key -in @('encoder','major_brand','minor_version','compatible_brands','vendor','vendor_id')) { continue }
+        if (-not $output.Tags.ContainsKey($key) -or $output.Tags[$key] -cne $Source.Tags[$key]) {
+            $missing.Add($key, $Source.Tags[$key])
+        }
+    }
+    if ($missing.Count) {
+        Write-SyncDiagnostic "[metadata] Preserving $($missing.Count) additional FLAC tags as iTunes freeform fields" $Config
+        [MusicSync.Mp4Metadata]::Append($Path, $missing)
+    }
+}
+
 function Convert-Track([string] $InputPath, [string] $OutputPath, [hashtable] $Config) {
+    $sourceInvalid = $false
     try {
         $source = Get-MediaInfo $InputPath $Config
         Write-SyncDiagnostic "[transcode] Source=$InputPath; codec=$($source.Codec); bits=$($source.Bits); rate=$($source.Rate); channels=$($source.Channels); artwork=$($source.Artwork)" $Config
         $args = Get-TranscodeArguments $source $InputPath ($OutputPath + '.partial')
         Write-SyncDiagnostic "[transcode] Target=ALAC 16-bit/44100 Hz; dither=$(if ($source.Bits -eq 24) {'triangular'} else {'none'}); output=$OutputPath" $Config
-        Assert-Decodable $InputPath $Config
+        try { Assert-Decodable $InputPath $Config $source.Duration }
+        catch { $sourceInvalid = $true; throw }
         $result = Invoke-Tool $Config.Tools.FFmpeg $args
         if ($result.ExitCode -ne 0) { throw "Transcode failed: $($result.Error)" }
+        Complete-Mp4Metadata $source ($OutputPath + '.partial') $Config
         [void](Assert-ConvertedMedia $source ($OutputPath + '.partial') $Config)
         [IO.File]::Move(($OutputPath + '.partial'), $OutputPath, $true)
         Write-SyncDiagnostic '[transcode] Output passed profile, metadata, artwork and full-decode validation; recording SHA-256' $Config
         @{ Success = $true; Hash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash; Reason = ''; Skipped = $false }
     } catch {
         if (Test-Path -LiteralPath ($OutputPath + '.partial')) { Remove-Item -LiteralPath ($OutputPath + '.partial') -Force }
-        @{ Success = $false; Hash = ''; Reason = $_.Exception.Message; Skipped = $_.Exception.Message -like 'Unsupported*' }
+        @{ Success = $false; Hash = ''; Reason = $_.Exception.Message; Skipped = $_.Exception.Message -like 'Unsupported*'; SourceInvalid = $sourceInvalid }
     }
 }
 
@@ -561,17 +608,33 @@ function Test-DirectoryWrite([string] $Directory) {
     Remove-Item -LiteralPath $test
 }
 
-function Assert-DiskSpace([object[]] $Records, [hashtable] $Config) {
-    $needed = [double]$Config.Processing.ReserveGiB * 1GB
+function Get-BatchStorageEstimate([object[]] $Records) {
+    $workspace = 0.0; $destination = 0.0
     foreach ($record in $Records) {
         if (-not $record.Source) { continue }
-        # Reserve the source plus conservatively uncompressed stereo/24-bit 192kHz output
-        # or actual input bytes, whichever is larger. Rechecked before every copy.
         $size = (Get-Item -LiteralPath $record.Source).Length
-        $needed += $size + [Math]::Max($size, ([double]$record.Track.duration * 192000 * 2 * 3 + 1MB))
+        # Target PCM is always 16-bit/44.1kHz, at most stereo. Allow ALAC/container
+        # overhead and the entire input size again as an upper bound on tags/artwork.
+        $output = ([Math]::Ceiling([double]$record.Track.duration) + 1) * 44100 * 2 * 2 * 1.05 + $size + 1MB
+        $workspace += $size + $output
+        $destination += $output
     }
-    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Config.Paths.Workspace))
-    if ($drive.AvailableFreeSpace -lt $needed) { throw 'Insufficient workspace free space for conservative batch estimate plus reserve.' }
+    @{ Workspace = $workspace; Destination = $destination }
+}
+
+function Assert-DiskSpace([object[]] $Records, [hashtable] $Config) {
+    $estimate = Get-BatchStorageEstimate $Records
+    $reserve = [double]$Config.Processing.ReserveGiB * 1GB
+    $workspaceDrive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Config.Paths.Workspace))
+    $mediaDrive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Config.AppleMusic.MediaFolder))
+    $needed = $estimate.Workspace + $reserve
+    # Completed workspace outputs coexist with the submitted/managed batch.
+    if ($workspaceDrive.Name -ieq $mediaDrive.Name) { $needed += $estimate.Destination }
+    Write-SyncDiagnostic "[storage] Workspace volume needs $([Math]::Round($needed / 1GB, 2)) GiB including reserve; free=$([Math]::Round($workspaceDrive.AvailableFreeSpace / 1GB, 2)) GiB" $Config
+    if ($workspaceDrive.AvailableFreeSpace -lt $needed) { throw 'Insufficient workspace free space for conservative batch estimate plus reserve.' }
+    if ($workspaceDrive.Name -ine $mediaDrive.Name -and $mediaDrive.AvailableFreeSpace -lt ($estimate.Destination + $reserve)) {
+        throw 'Insufficient Apple Music volume free space for conservative batch estimate plus reserve.'
+    }
 }
 
 function Initialize-MusicSync([string] $ConfigPath, [string] $ScriptPath, [switch] $InstallShortcut, [switch] $Quiet) {
@@ -661,10 +724,32 @@ function Update-Reconciliation([hashtable] $State, [hashtable] $Snapshot, [objec
     foreach ($record in $State.Tracks.Values) {
         if ($record.Stage -eq 'Confirmed') { continue }
         $match = Get-MatchResult $record.Track $Index $Config
+        $method = 'MetadataDurationReconciliation'
+        if (($record.Import -or $record.SubmittedUtc) -and $record.OutputHash -and $match.Kind -ne 'Unique') {
+            # This is identity of our already validated ALAC submission, never a
+            # comparison between FLAC bytes and ALAC bytes. Apple may retag albums.
+            $outputSize = $(if ($record.Output -and (Test-Path -LiteralPath $record.Output -PathType Leaf)) { (Get-Item -LiteralPath $record.Output).Length } else { 0 })
+            $exact = @($Index | Where-Object {
+                $media = $_
+                if (-not (Test-WithinPath $media.Path $Config.AppleMusic.MediaFolder) -or
+                    (Test-WithinPath $media.Path $Config.AppleMusic.ImportFolder) -or
+                    -not (Test-Path -LiteralPath $media.Path -PathType Leaf)) { return $false }
+                $size = $(if ($media.ContainsKey('Size')) { $media.Size } else { (Get-Item -LiteralPath $media.Path).Length })
+                if ($outputSize -and $size -ne $outputSize) { return $false }
+                Assert-NoReparsePoint $media.Path
+                Test-Artifact $media.Path $record.OutputHash
+            })
+            if ($exact.Count -eq 1) {
+                $match = @{ Kind='Unique'; Candidates=$exact; Reason='' }
+                $method = 'SubmittedOutputSHA256'
+            } elseif ($exact.Count -gt 1) {
+                $match = @{ Kind='Ambiguous'; Candidates=$exact; Reason='Multiple managed copies of the submitted output' }
+            }
+        }
         Write-SyncDiagnostic "[match $($record.Track.id)] $($match.Kind); candidates=$($match.Candidates.Count); duration=$($record.Track.duration)s; API path='$($record.Track.path)'" $Config
         $record.Candidates = @($match.Candidates | ForEach-Object Path)
         if ($match.Kind -eq 'Unique') {
-            Confirm-Track $record $match.Candidates[0] 'MetadataDurationReconciliation'
+            Confirm-Track $record $match.Candidates[0] $method
             $Counts.Reconciled++
             if ($record.SubmittedUtc -or $record.Import) { $State.CopyBehaviorValidated = $true; $Counts.ImportsConfirmed++ }
         } elseif ($match.Kind -in @('Ambiguous','Review')) {
@@ -712,6 +797,11 @@ function Receive-Transcode([hashtable] $Work, [hashtable] $State, [hashtable] $C
         $record.OutputHash = $result[0].Hash
         Set-TrackStage $record 'TranscodeComplete'; $Counts.TranscodesCompleted++
     } else {
+        # Keep a rejected copy for inspection, but recopy on the next run so a
+        # repaired original can recover without manually editing the journal.
+        if ($result.Count -eq 1 -and $result[0] -is [hashtable] -and $result[0].ContainsKey('SourceInvalid') -and $result[0].SourceInvalid) {
+            $record.CopyHash = ''
+        }
         $reason = $(if ($result.Count -and $result[-1].ContainsKey('Reason')) { $result[-1].Reason } else { 'Transcode worker ended without a valid result.' })
         Set-TrackStage $record 'Failed' $reason
         if ($result.Count -and $result[-1].ContainsKey('Skipped') -and $result[-1].Skipped) { $Counts.TranscodesSkipped++ }
@@ -801,6 +891,7 @@ function Submit-ImportBatch([object[]] $Records, [hashtable] $State, [hashtable]
         Assert-NoReparsePoint $stageDir
         [void][IO.Directory]::CreateDirectory($stageDir)
         $stage = Join-Path $stageDir ([IO.Path]::GetFileName($destination))
+        $handoffAttempted = $false
         try {
             [IO.File]::Copy($record.Output, $stage, $false)
             if (-not (Test-Artifact $stage $record.OutputHash)) { throw 'Submission staging SHA-256 mismatch.' }
@@ -808,13 +899,17 @@ function Submit-ImportBatch([object[]] $Records, [hashtable] $State, [hashtable]
             Set-TrackStage $record 'SubmissionInProgress'
             Save-SyncState $State $Config.Paths.StateFile
             # Never overwrite an existing import file. A crash from this point is uncertain.
+            $handoffAttempted = $true
             [IO.File]::Move($stage, $destination)
             Write-SyncDiagnostic "[import $($record.Track.id)] Handed off complete file: $destination" $Config
             $record.SubmittedUtc = [DateTime]::UtcNow.ToString('o')
             Set-TrackStage $record 'Submitted'; $Counts.Submitted++
             Save-SyncState $State $Config.Paths.StateFile
         } catch {
-            if ($record.Import) { Set-TrackStage $record 'Unresolved' 'Submission interrupted or failed; do not automatically resubmit.' }
+            if (-not $handoffAttempted) {
+                $record.Import = ''; $record.SubmittedUtc = ''
+                Set-TrackStage $record 'Failed' $_.Exception.Message
+            } elseif ($record.Import) { Set-TrackStage $record 'Unresolved' 'Submission interrupted or failed; do not automatically resubmit.' }
             else { Set-TrackStage $record 'Failed' $_.Exception.Message }
             Save-SyncState $State $Config.Paths.StateFile
         } finally {
@@ -938,6 +1033,155 @@ function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Con
     } | Remove-Item -Force
 }
 
+function Assert-DuplicateScanConfiguration([hashtable] $Config) {
+    # This tool must remain usable with an offline source/server and no sync state.
+    foreach ($value in @($Config.AppleMusic.MediaFolder, $Config.AppleMusic.ImportFolder, $Config.Paths.Reports, $Config.Tools.FFprobe)) {
+        if ([string]::IsNullOrWhiteSpace($value) -or $value -match '<[^>]+>') {
+            throw 'Duplicate check requires AppleMusic.MediaFolder, AppleMusic.ImportFolder, Paths.Reports and Tools.FFprobe. Set them in Edit config.'
+        }
+    }
+    foreach ($key in @('IgnoreCase','CollapseWhitespace')) {
+        if ($Config.Matching[$key] -isnot [bool]) { throw "Matching.$key must be a JSON boolean." }
+    }
+    if ($Config.Matching.UnicodeNormalization -notin @('FormC','FormD','FormKC','FormKD')) { throw 'Invalid Unicode normalization form.' }
+    $tolerance = $Config.Matching.DurationToleranceSeconds
+    if ($null -eq $tolerance -or $tolerance -is [string] -or $tolerance -is [bool] -or
+        [double]::IsNaN([double]$tolerance) -or $tolerance -lt 0 -or $tolerance -gt 10) {
+        throw 'Duration tolerance must be between 0 and 10 seconds.'
+    }
+    foreach ($key in @('MediaFolder','ImportFolder')) {
+        $Config.AppleMusic[$key] = Get-FullPath $Config.AppleMusic[$key]
+        Assert-NoReparsePoint $Config.AppleMusic[$key]
+    }
+    if (-not (Test-Path -LiteralPath $Config.AppleMusic.MediaFolder -PathType Container)) { throw 'Apple Music managed-media folder is unavailable.' }
+    if (-not (Test-WithinPath $Config.AppleMusic.ImportFolder $Config.AppleMusic.MediaFolder)) { throw 'Import folder must be a distinct subdirectory of the managed-media root.' }
+    $Config.Paths.Reports = Get-FullPath $Config.Paths.Reports
+    Assert-NoReparsePoint $Config.Paths.Reports
+    $protectedTrees = @($Config.AppleMusic.MediaFolder)
+    foreach ($path in @($Config.Source.Root, $Config.Paths.Workspace)) {
+        if (-not [string]::IsNullOrWhiteSpace($path)) { $protectedTrees += Get-FullPath $path }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Config.Paths.StateFile)) { $protectedTrees += [IO.Path]::GetDirectoryName((Get-FullPath $Config.Paths.StateFile)) }
+    foreach ($tree in $protectedTrees) {
+        if ($Config.Paths.Reports -ieq $tree -or (Test-WithinPath $Config.Paths.Reports $tree) -or (Test-WithinPath $tree $Config.Paths.Reports)) {
+            throw 'Reports must be in a separate non-overlapping tree from media, source, workspace and state.'
+        }
+    }
+    try { $Config.Tools.FFprobe = (Get-Command $Config.Tools.FFprobe -CommandType Application -ErrorAction Stop).Source }
+    catch { throw 'FFprobe executable is unavailable; configure its full path.' }
+    if ((Invoke-Tool $Config.Tools.FFprobe @('-version')).ExitCode -ne 0) { throw 'FFprobe version check failed.' }
+}
+
+function Get-DuplicateGroups([object[]] $Items, [hashtable] $Config) {
+    $buckets = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $skipped = [Collections.Generic.List[object]]::new()
+    foreach ($item in $Items) {
+        $missing = @('artist','album','title' | Where-Object { -not $item.Tags.ContainsKey($_) -or [string]::IsNullOrWhiteSpace($item.Tags[$_]) })
+        if ($missing.Count -or $item.Duration -le 0 -or [double]::IsNaN($item.Duration) -or [double]::IsInfinity($item.Duration)) {
+            $skipped.Add(@{ Path = $item.Path; Reason = 'Missing identifying artist/album/title metadata or valid duration' })
+            continue
+        }
+        # JSON array encoding prevents separator collisions in user-supplied tags.
+        $key = ConvertTo-Json -InputObject @((Get-NormalizedArtist $item.Tags.artist $Config),
+            (Get-NormalizedTag $item.Tags.album $Config), (Get-NormalizedTag $item.Tags.title $Config)) -Compress
+        if (-not $buckets.ContainsKey($key)) { $buckets[$key] = [Collections.Generic.List[object]]::new() }
+        $track = @{ artist = $item.Tags.artist; album = $item.Tags.album; title = $item.Tags.title; path = $item.Path
+            track = $(if ($item.Tags.ContainsKey('track')) { $item.Tags.track } else { '' })
+            discNumber = $(if ($item.Tags.ContainsKey('disc')) { $item.Tags.disc } else { '' }) }
+        $buckets[$key].Add(@{ Media = $item; Track = $track; Neighbors = [Collections.Generic.List[int]]::new(); Pairs = [Collections.Generic.List[object]]::new() })
+    }
+    $groups = [Collections.Generic.List[object]]::new()
+    foreach ($key in $buckets.Keys | Sort-Object) {
+        $nodes = @($buckets[$key] | Sort-Object @{Expression = { [double]$_.Media.Duration }}, @{Expression = { $_.Media.Path }})
+        for ($i = 0; $i -lt $nodes.Count; $i++) {
+            for ($j = $i + 1; $j -lt $nodes.Count; $j++) {
+                $difference = [double]$nodes[$j].Media.Duration - [double]$nodes[$i].Media.Duration
+                if ($difference -gt $Config.Matching.DurationToleranceSeconds) { break }
+                if (-not (Test-MatchNumberEvidence $nodes[$i].Track $nodes[$j].Media)) { continue }
+                $nodes[$i].Neighbors.Add($j); $nodes[$j].Neighbors.Add($i)
+                $nodes[$i].Pairs.Add(@{ LeftPath = $nodes[$i].Media.Path; RightPath = $nodes[$j].Media.Path; DurationDifferenceSeconds = $difference })
+            }
+        }
+        # Connected groups preserve every candidate pair, including duration chains
+        # and missing-number bridges. Only the listed pairs are claimed to match.
+        $visited = [Collections.Generic.HashSet[int]]::new()
+        for ($i = 0; $i -lt $nodes.Count; $i++) {
+            if (-not $nodes[$i].Neighbors.Count -or -not $visited.Add($i)) { continue }
+            $queue = [Collections.Generic.Queue[int]]::new(); $queue.Enqueue($i)
+            $files = [Collections.Generic.List[object]]::new(); $pairs = [Collections.Generic.List[object]]::new()
+            while ($queue.Count) {
+                $node = $nodes[$queue.Dequeue()]
+                $files.Add(@{ Path = $node.Media.Path; Duration = $node.Media.Duration; Tags = $node.Media.Tags })
+                foreach ($pair in $node.Pairs) { $pairs.Add($pair) }
+                foreach ($neighbor in $node.Neighbors) { if ($visited.Add($neighbor)) { $queue.Enqueue($neighbor) } }
+            }
+            $groups.Add(@{ Artist = $nodes[$i].Media.Tags.artist; Album = $nodes[$i].Media.Tags.album; Title = $nodes[$i].Media.Tags.title
+                Files = @($files | Sort-Object Path); MatchingPairs = $pairs.ToArray() })
+        }
+    }
+    @{ Groups = $groups.ToArray(); Skipped = $skipped.ToArray() }
+}
+
+function Invoke-DuplicateCheck([hashtable] $Config) {
+    Assert-DuplicateScanConfiguration $Config
+    Write-Host 'Checking Apple Music for potential duplicates (read-only; automatic import folder excluded)...'
+    $warnings = @(); $fatal = ''; $index = @{ Items = @(); Complete = $false }; $result = @{ Groups = @(); Skipped = @() }
+    try {
+        $index = Get-ManagedIndex $Config
+        $warnings = @($index.Warnings)
+        $result = Get-DuplicateGroups $index.Items $Config
+    } catch {
+        $fatal = Protect-ReportText $_.Exception.Message $Config
+        $warnings += "Scan stopped: $fatal"
+    }
+    $report = [ordered]@{
+        Command = 'CheckDuplicates'; Utc = [DateTime]::UtcNow.ToString('o'); MediaRoot = $Config.AppleMusic.MediaFolder
+        ExcludedImportRoot = $Config.AppleMusic.ImportFolder
+        Complete = $index.Complete -and -not $fatal -and $result.Skipped.Count -eq 0
+        FilesScanned = $index.Items.Count; GroupCount = $result.Groups.Count
+        FilesInGroups = @($result.Groups | ForEach-Object { $_.Files }).Count
+        MatchingPairCount = @($result.Groups | ForEach-Object { $_.MatchingPairs }).Count
+        DurationToleranceSeconds = $Config.Matching.DurationToleranceSeconds
+        Scope = 'Local audio files inside managed media only; cloud-only songs and files elsewhere are not scanned.'
+        Method = 'Potential duplicates share normalized artist, album and title, duration within tolerance, and no conflicting available track/disc numbers. Groups connect candidate pairs; not every pair in a group necessarily matches. Review manually in Apple Music.'
+        Warnings = $warnings; Skipped = $result.Skipped; Groups = $result.Groups
+    }
+    $lines = [Collections.Generic.List[string]]::new()
+    $lines.Add('Music-Sync — Apple Music duplicate check (report only)')
+    $lines.Add("Files scanned: $($report.FilesScanned); potential duplicate groups: $($report.GroupCount); files in groups: $($report.FilesInGroups); matching pairs: $($report.MatchingPairCount)")
+    if (-not $report.Complete) { $lines.Add('INCOMPLETE: scan warnings or missing metadata prevent a full duplicate check.') }
+    elseif (-not $report.GroupCount) { $lines.Add('No potential duplicates found among the scanned local files.') }
+    $lines.Add("Media folder: $($report.MediaRoot)"); $lines.Add("Excluded import folder: $($report.ExcludedImportRoot)")
+    $lines.Add($report.Scope); $lines.Add($report.Method)
+    $lines.Add("Duration tolerance: $($report.DurationToleranceSeconds) seconds. No music files or sync state were changed.")
+    $summary = $lines -join [Environment]::NewLine
+    foreach ($warning in $warnings) { $lines.Add("WARNING: $warning") }
+    foreach ($item in $result.Skipped) { $lines.Add("SKIPPED: $($item.Path): $($item.Reason)") }
+    $number = 0
+    foreach ($group in $result.Groups) {
+        $number++
+        $lines.Add("`n[$number] $($group.Artist) — $($group.Album) — $($group.Title)")
+        foreach ($file in $group.Files) {
+            $lines.Add("  $($file.Duration)s | $($file.Path)")
+            $lines.Add("    Artist: $($file.Tags.artist); album: $($file.Tags.album); title: $($file.Tags.title)")
+        }
+        foreach ($pair in $group.MatchingPairs) { $lines.Add("  Potential pair: $($pair.LeftPath) <-> $($pair.RightPath) (duration difference: $($pair.DurationDifferenceSeconds)s)") }
+    }
+    [void][IO.Directory]::CreateDirectory($Config.Paths.Reports)
+    $name = 'MusicSync-Duplicates-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
+    $textPath = Join-Path $Config.Paths.Reports ($name + '.txt')
+    $jsonPath = Join-Path $Config.Paths.Reports ($name + '.json')
+    Set-Content -LiteralPath $jsonPath -Value (Protect-ReportData $report $Config | ConvertTo-Json -Depth 40) -Encoding utf8
+    Set-Content -LiteralPath $textPath -Value (Protect-ReportText ($lines -join [Environment]::NewLine) $Config) -Encoding utf8
+    Write-Host (Protect-ReportText $summary $Config)
+    foreach ($group in @($result.Groups | Select-Object -First 5)) {
+        Write-Host (Protect-ReportText ("Potential duplicate: $($group.Artist) — $($group.Album) — $($group.Title) ($($group.Files.Count) files)") $Config)
+    }
+    Write-Host "Text report: $textPath"
+    Write-Host "JSON report: $jsonPath"
+    if ($fatal) { throw [InvalidOperationException]::new($fatal) }
+}
+
 function Request-FirstImportApproval {
     Write-Host 'The preview is complete. This next step submits real music to Apple Music.' -ForegroundColor Yellow
     $prompt = 'Type IMPORT to approve the first live import, or Enter to stop'
@@ -951,6 +1195,10 @@ function Request-FirstImportApproval {
 function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $ApproveFirstImport) {
     Assert-Runtime
     $config = Read-Configuration (Get-FullPath $ConfigPath)
+    if ($Command -eq 'CheckDuplicates') {
+        Invoke-DuplicateCheck $config
+        return
+    }
     Write-SyncDiagnostic "[run] command=$Command; config=$ConfigPath; workers=$($config.Processing.TranscodeWorkers); wait=$($config.AppleMusic.WaitSeconds)s" $config
     Assert-Configuration $config
     $lock = $null; $state = $null; $fatal = ''

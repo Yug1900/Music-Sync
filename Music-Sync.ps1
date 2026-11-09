@@ -8,7 +8,8 @@ With no command, open a terminal menu explaining every available action.
 Use Help for the workflow guide, or specify a command to run it directly.
 Start creates/completes configuration and advances through matching, review and import.
 .PARAMETER Command
-Menu (default), Start (guided workflow), Help, Setup, DryRun, Reconcile, Review or Sync.
+Menu (default), Start (guided workflow), Help, Setup, DryRun, Reconcile, Review,
+Sync, or CheckDuplicates (standalone read-only Apple Music scan).
 .PARAMETER ConfigPath
 Account-restricted JSON configuration. Editable with examples in its _help section.
 .PARAMETER ApproveFirstImport
@@ -33,7 +34,7 @@ Show detailed stage, path, matching and timing diagnostics without importing.
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('Menu', 'Start', 'Help', 'Setup', 'Reconcile', 'DryRun', 'Sync', 'Review')]
+    [ValidateSet('Menu', 'Start', 'Help', 'Setup', 'Reconcile', 'DryRun', 'Sync', 'Review', 'CheckDuplicates')]
     [string] $Command = 'Menu',
     [string] $ConfigPath = (Join-Path $env:LOCALAPPDATA 'Music-Sync/Music-Sync.Config.json'),
     [switch] $ApproveFirstImport,

@@ -28,3 +28,4 @@ jobs:
           ./tests/Test-Setup.ps1
           ./tests/Test-Diagnostics.ps1
           ./tests/Test-Settings.ps1
+          ./tests/Test-Duplicates.ps1

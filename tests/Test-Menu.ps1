@@ -34,6 +34,10 @@ try {
     Assert ($result.Transcript -match 'Start' -and $result.Transcript -match 'Create config' -and $result.Transcript -notmatch '\[2\]') 'Missing config offers create and Start but not edit'
     $result = Invoke-MenuFixture @('0') -ConfigExists
     Assert ($result.Transcript -match 'Edit config' -and $result.Transcript -notmatch '\[1\]|\[3\]') 'Existing config hides create and keeps advanced steps collapsed'
+    Assert ($result.Transcript -match '\[D\] Check for duplicates') 'Duplicate check is available without opening advanced actions'
+    $result = Invoke-MenuFixture @('D','0') -ConfigExists
+    Assert ($result.Calls.Count -eq 1 -and $result.Calls[0].Command -eq 'CheckDuplicates' -and -not $result.Calls[0].ApproveFirstImport) 'Duplicate option dispatches only the separate read-only scan'
+    Assert (@(Get-MusicSyncMenuOptions | Where-Object Command -eq 'CheckDuplicates').Count -eq 0) 'Duplicate check requires a configuration file'
     $result = Invoke-MenuFixture @('invalid','H','0')
     Assert ($result.Calls.Count -eq 0) 'Help and invalid choices perform no workflow actions'
     Assert ($result.Transcript -match 'MUSIC-SYNC GUIDE' -and $result.Transcript -match 'Choose one of') 'Help and invalid choice feedback'

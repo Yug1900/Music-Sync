@@ -27,12 +27,19 @@ function New-Fixture([string] $Name) {
     foreach ($path in @($config.Source.Root,$config.AppleMusic.MediaFolder,$config.AppleMusic.ImportFolder,$config.Paths.Workspace)) { [void][IO.Directory]::CreateDirectory($path) }
     $config
 }
-function New-Audio([string] $Path, [int] $Bits = 16, [switch] $Artwork, [int] $Rate = 48000) {
+function New-Audio([string] $Path, [int] $Bits = 16, [switch] $Artwork, [int] $Rate = 48000, [switch] $RichTags) {
     $args = @('-hide_banner','-nostdin','-v','error','-y','-f','lavfi','-i',"sine=frequency=440:sample_rate=${Rate}:duration=0.3")
     if ($Artwork) { $args += @('-f','lavfi','-i','color=c=red:s=32x32:d=0.3') }
     $args += @('-map','0:a','-c:a','flac','-sample_fmt',$(if ($Bits -eq 16) { 's16' } else { 's32' }),'-bits_per_raw_sample',[string]$Bits)
     if ($Artwork) { $args += @('-map','1:v','-c:v','mjpeg','-frames:v','1','-disposition:v','attached_pic') }
-    $args += @('-metadata','artist=Artist','-metadata','album=Album','-metadata','title=Song','-metadata','track=1','-metadata','disc=1','-metadata','date=2024','-metadata','genre=Rock',$Path)
+    $args += @('-metadata','artist=Artist','-metadata','album=Album','-metadata','title=Song','-metadata','track=1','-metadata','disc=1','-metadata','date=2024','-metadata','genre=Rock')
+    if ($RichTags) {
+        $args += @('-metadata','lastfm_url=https://fixture.invalid/song','-metadata','musicbrainz_trackid=fixture-id',
+            '-metadata','replaygain_track_gain=-9.00 dB','-metadata',"lyrics=First line`nCafé 日本語",
+            '-metadata','album_artist=Album Artist','-metadata','mood=Carefree',
+            '-metadata','track=01/12','-metadata','disc=01/02')
+    }
+    $args += $Path
     $result = Invoke-Tool 'ffmpeg.exe' $args
     Assert ($result.ExitCode -eq 0) "Fixture generation: $($result.Error)"
 }
@@ -98,7 +105,7 @@ try {
 
     Write-Host 'Copy integrity and real FFmpeg conversions'
     $c = New-Fixture 'audio'; $source = Join-Path $c.Source.Root '01 Song.flac'
-    New-Audio $source 16 -Artwork
+    New-Audio $source 16 -Artwork -RichTags
     $copy = Join-Path $c.Paths.Workspace 'source.flac'
     $hash = Copy-VerifiedSource $source $copy
     Assert (Test-Artifact $copy $hash) 'Copied SHA-256 matches'
@@ -109,6 +116,44 @@ try {
     Assert $result.Success "16-bit conversion: $($result.Reason)"
     $outInfo = Get-MediaInfo $output $c
     Assert ($outInfo.Codec -eq 'alac' -and $outInfo.Bits -eq 16 -and $outInfo.Rate -eq 44100 -and $outInfo.Artwork) 'Required output audio and artwork'
+    foreach ($key in @('lastfm_url','musicbrainz_trackid','replaygain_track_gain','lyrics','album_artist','mood','track','disc')) {
+        Assert ($outInfo.Tags[$key] -ceq $info.Tags[$key]) "Preserved rich FLAC metadata: $key"
+    }
+    $audioBefore = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-i',$output,'-map','0:a:0','-f','hash','-hash','sha256','-')
+    $extraTags = [Collections.Generic.Dictionary[string,string]]::new(); $extraTags.Add('extra_fixture','additional value')
+    [MusicSync.Mp4Metadata]::Append($output, $extraTags)
+    $audioAfter = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-i',$output,'-map','0:a:0','-f','hash','-hash','sha256','-')
+    Assert ($audioBefore.ExitCode -eq 0 -and $audioAfter.ExitCode -eq 0 -and $audioBefore.Output -ceq $audioAfter.Output) 'Metadata editing leaves decoded audio unchanged'
+    $frontMoov = Join-Path $c.Paths.Workspace 'front-moov.m4a'
+    $remux = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-y','-i',$output,'-c','copy','-movflags','+faststart',$frontMoov)
+    Assert ($remux.ExitCode -eq 0) 'Generated unsupported front-moov layout'
+    $frontHash = (Get-FileHash -LiteralPath $frontMoov).Hash
+    Assert-Throws { [MusicSync.Mp4Metadata]::Append($frontMoov, $extraTags) } '*trailing*'
+    Assert ((Get-FileHash -LiteralPath $frontMoov).Hash -ceq $frontHash) 'Unsupported layouts are rejected before modifying any bytes'
+    $storageRecord = New-TrackRecord (New-Track) 'iPod'; $storageRecord.Source = $source; $storageRecord.Track.duration = 3600
+    $storage = Get-BatchStorageEstimate @($storageRecord)
+    Assert ($storage.Workspace -gt (3600 * 44100 * 2 * 2) -and $storage.Workspace -lt 1GB) 'Storage estimate covers target stereo PCM with overhead without charging for 192kHz/24-bit output'
+    Assert ($storage.Destination -gt 0 -and $storage.Workspace -gt $storage.Destination) 'Storage budgets include workspace copies and a separate destination batch'
+    # A FLAC can end cleanly on a frame boundary while STREAMINFO claims more samples.
+    # FFmpeg exits successfully in this case; full decoding must still detect truncation.
+    $shortFile = Join-Path $c.Paths.Workspace 'overstated-duration.flac'
+    $shortBytes = [IO.File]::ReadAllBytes($copy)
+    $shortBytes[21] = $shortBytes[21] -band 0xF0
+    $shortBytes[22] = 0; $shortBytes[23] = 3; $shortBytes[24] = 0xA9; $shortBytes[25] = 0x80 # 240000 samples = 5 s at 48 kHz
+    [IO.File]::WriteAllBytes($shortFile, $shortBytes)
+    $shortInfo = Get-MediaInfo $shortFile $c
+    Assert ($shortInfo.Duration -eq 5) 'Generated valid FLAC frames with an overstated source header'
+    $shortOutput = Join-Path $c.Paths.Workspace 'short.m4a'
+    $shortResult = Convert-Track $shortFile $shortOutput $c
+    Assert (-not $shortResult.Success -and $shortResult.SourceInvalid -and $shortResult.Reason -like '*Decoded duration*source header*original FLAC*') 'Silent source truncation is diagnosed before transcoding'
+    Assert (-not (Test-Path -LiteralPath $shortOutput)) 'Truncated source never creates an importable output'
+    $repairState = New-SyncState $c; $repairRecord = New-TrackRecord (New-Track 'repair') 'iPod'; $repairRecord.Source = $shortFile
+    $repairState.Tracks.repair = $repairRecord; $repairCounts = New-Counts
+    Invoke-Processing @($repairRecord) $repairState $c $repairCounts
+    Assert ($repairRecord.Stage -eq 'Failed' -and -not $repairRecord.CopyHash -and (Test-Path -LiteralPath $repairRecord.Copy)) 'Rejected source copies are retained but invalidated for retry'
+    [IO.File]::WriteAllBytes($shortFile, [IO.File]::ReadAllBytes($copy))
+    Invoke-Processing @($repairRecord) $repairState $c $repairCounts
+    Assert ($repairRecord.Stage -eq 'TranscodeComplete' -and $repairRecord.CopyHash) 'Replacing a bad original recovers on the next run without clearing state'
     Assert (((Get-TranscodeArguments $info $copy $output) -join ' ') -like '*dither_method=none*') '16-bit no dithering'
     New-Audio $source 24 -Rate 96000
     $info24 = Get-MediaInfo $source $c
@@ -149,8 +194,15 @@ try {
     Save-SyncState $state $c.Paths.StateFile
     Set-TrackStage $record 'CopyInProgress'; Save-SyncState $state $c.Paths.StateFile
     Assert (Test-Path -LiteralPath ($c.Paths.StateFile + '.bak')) 'Atomic state has backup'
+    $heldReader = [IO.FileStream]::new($c.Paths.StateFile, 'Open', 'Read', 'Read')
+    $releaseReader = Start-ThreadJob -ScriptBlock { param($stream) Start-Sleep -Milliseconds 300; $stream.Dispose() } -ArgumentList $heldReader
+    try {
+        $state.Reconciled = $true
+        Save-SyncState $state $c.Paths.StateFile
+    } finally { $heldReader.Dispose(); $releaseReader | Wait-Job | Remove-Job -Force }
     $loaded = Read-SyncState $c.Paths.StateFile $c
     Assert ($loaded.Tracks.one.Stage -eq 'CopyInProgress') 'Stage persisted'
+    Assert ($loaded.Reconciled) 'Atomic journal update survives a transient Windows reader lock'
     $lock = Enter-SyncLock $c.Paths.StateFile
     try { Assert-Throws { Enter-SyncLock $c.Paths.StateFile } '*lock*' } finally { $lock.Dispose() }
     $snapshot = @{ Name = 'iPod'; Entries = @($track) }
@@ -265,6 +317,17 @@ try {
     Copy-Item -LiteralPath $r2.Import -Destination (Join-Path $c.AppleMusic.MediaFolder '02 Song.m4a')
     Update-Reconciliation $state $snapshot (Get-ManagedIndex $c).Items $counts $c
     Assert ($r2.Stage -eq 'Confirmed') 'Delayed import recovered without resubmission'
+    $hashState = New-SyncState $c; $hashTrack = $two.Clone(); $hashTrack.id = 'hash-proof'; $hashTrack.album = 'API-only edition suffix'
+    $hashRecord = New-TrackRecord $hashTrack 'iPod'; $hashRecord.Output = $r2.Output; $hashRecord.OutputHash = $r2.OutputHash
+    $hashRecord.Import = $r2.Import; $hashRecord.SubmittedUtc = [DateTime]::UtcNow.ToString('o'); $hashState.Tracks[$hashTrack.id] = $hashRecord
+    Update-Reconciliation $hashState @{Name='iPod';Entries=@($hashTrack)} (Get-ManagedIndex $c).Items (New-Counts) $c
+    Assert ($hashRecord.Stage -eq 'Confirmed' -and $hashRecord.MatchEvidence.Method -eq 'SubmittedOutputSHA256') 'Exact submitted ALAC copies confirm despite differing API album labels'
+    $duplicate = Join-Path $c.AppleMusic.MediaFolder 'duplicate.m4a'
+    Copy-Item -LiteralPath (Join-Path $c.AppleMusic.MediaFolder '02 Song.m4a') -Destination $duplicate
+    Set-TrackStage $hashRecord 'Unresolved'
+    Update-Reconciliation $hashState @{Name='iPod';Entries=@($hashTrack)} (Get-ManagedIndex $c).Items (New-Counts) $c
+    Assert ($hashRecord.Stage -eq 'Ambiguous' -and $hashRecord.Candidates.Count -eq 2) 'Identical submitted output duplicates still require review'
+    Remove-Item -LiteralPath $duplicate
     [IO.File]::AppendAllText($r2.Import, 'external change')
     Remove-OwnedArtifacts $r2 $state $c $counts
     Assert (Test-Path -LiteralPath $r2.Import) 'Changed leftover is never deleted'
@@ -273,6 +336,20 @@ try {
     Assert (-not (Get-ManagedIndex $c).Complete) 'Incomplete scan fails closed'
     $c.Processing.ReserveGiB = 1000000
     Assert-Throws { Assert-DiskSpace @($r1) $c } '*Insufficient*'
+
+    Write-Host 'Failed journal save before import handoff'
+    $c = New-Fixture 'before-handoff'; $state = New-SyncState $c; $counts = New-Counts
+    $source = Join-Path $c.Source.Root '01 Song.flac'; New-Audio $source
+    $record = New-TrackRecord (New-Track) 'iPod'; $record.Output = Join-Path $c.Paths.Workspace 'output.m4a'
+    $converted = Convert-Track $source $record.Output $c; Assert $converted.Success 'Pre-handoff conversion fixture'
+    $record.OutputHash = $converted.Hash; Set-TrackStage $record 'TranscodeComplete'; $state.Tracks.one = $record
+    Save-SyncState $state $c.Paths.StateFile
+    $heldReader = [IO.FileStream]::new($c.Paths.StateFile, 'Open', 'Read', 'Read')
+    $releaseReader = Start-ThreadJob -ScriptBlock { param($stream) Start-Sleep -Milliseconds 3000; $stream.Dispose() } -ArgumentList $heldReader
+    try { Submit-ImportBatch @($record) $state $c $counts }
+    finally { $heldReader.Dispose(); $releaseReader | Wait-Job | Remove-Job -Force }
+    Assert ($record.Stage -eq 'Failed' -and -not $record.Import -and -not $record.SubmittedUtc) 'A journal failure before Move remains safely retryable'
+    Assert (@(Get-ChildItem -LiteralPath $c.AppleMusic.ImportFolder -File).Count -eq 0 -and (Test-Artifact $record.Output $record.OutputHash)) 'Pre-handoff failure retains validated output and submits nothing'
 
     Write-Host 'Playlist snapshots and authentication contract'
     Import-Module (Join-Path $PSScriptRoot '../src/MusicSync.psm1') -Force
