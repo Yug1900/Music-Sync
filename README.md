@@ -31,6 +31,20 @@ During Start, uncertain candidate matches prompt for review, and the first live 
 
 You can also run `./Music-Sync.ps1 Start` directly. `./Music-Sync.ps1 Help` shows the workflow guide, and `./Music-Sync.ps1 -?` shows PowerShell parameter help. Newly installed desktop shortcuts run `Start`; reinstall an older shortcut to update its target. Direct commands below remain available for individual steps.
 
+## Verbose diagnostics
+
+Use **V** in the menu to toggle diagnostics for the current session, or launch with PowerShell's standard `-Verbose` switch:
+
+```powershell
+./Music-Sync.ps1 -Verbose
+./Music-Sync.ps1 DryRun -Verbose
+./Music-Sync.ps1 Start -Verbose
+```
+
+Verbose mode shows elapsed times, configuration/tool checks, API outcomes, managed-media scans, match decisions, actual Navidrome paths and resolved SMB paths, copy verification, conversion profiles, recovery stages and import handoffs. It does not enable a live import by itself. Passwords, usernames, authentication tokens, request bodies and server error bodies are omitted or redacted. To save the diagnostic stream, use `./Music-Sync.ps1 DryRun -Verbose 4> diagnostics.log`.
+
+Normal summaries group repeated failures and show at most five track examples. Complete text and JSON reports retain every unresolved track in either mode, including its API/source path and configured mapping. Verbose mode also expands all track results on screen. Diagnostics can contain library metadata and local paths; inspect saved output before sharing it.
+
 ## Setup
 
 Run from PowerShell 7 in this folder:
@@ -116,6 +130,7 @@ Changing the server or Apple Music destination paths requires explicit state mig
 ./tests/Run-Tests.ps1
 ./tests/Test-Menu.ps1
 ./tests/Test-Setup.ps1
+./tests/Test-Diagnostics.ps1
 ```
 
 The dependency-free test harness generates real short FLACs and ALACs with FFmpeg under ignored `.test-work` folders. It covers conversion/artwork, matching, hashes, journal persistence, locks, interrupted handoffs, simulated imports, partial/delayed imports, repeat-run duplicate prevention, failed-worker isolation, configuration guards, the Subsonic request contract, and the guided single-snapshot timeline. Menu/setup tests cover dynamic choices, dispatch, approval cancellation, numbered guidance, setup resumption, protected atomic JSON updates, literal credentials, preserved examples, and legacy migration without script execution. Tests never touch the configured real library, start Apple Music, or contact your server. Pass `-KeepArtifacts` to the audio test harness to inspect fixtures.

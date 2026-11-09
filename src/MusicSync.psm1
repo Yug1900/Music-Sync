@@ -2,6 +2,24 @@
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $script:ModuleFile = $PSCommandPath
+$script:DiagnosticsEnabled = $false
+$script:DiagnosticsConfig = $null
+$script:DiagnosticClock = [Diagnostics.Stopwatch]::new()
+
+function Set-MusicSyncDiagnostics([bool] $Enabled, [hashtable] $Config = $null) {
+    $script:DiagnosticsEnabled = $Enabled
+    $script:DiagnosticsConfig = $Config
+    $script:DiagnosticClock.Restart()
+}
+
+function Write-SyncDiagnostic([string] $Message, [hashtable] $Config = $null) {
+    if (-not $script:DiagnosticsEnabled) { return }
+    if (-not $Config) { $Config = $script:DiagnosticsConfig }
+    if ($Config) { $Message = Protect-ReportText $Message $Config }
+    $Message = [regex]::Replace($Message, '[\x00-\x1F\x7F]', ' ')
+    $elapsed = $script:DiagnosticClock.Elapsed.TotalSeconds.ToString('F3', [Globalization.CultureInfo]::InvariantCulture)
+    Write-Verbose -Message "[+${elapsed}s] $Message" -Verbose
+}
 
 function Assert-Runtime {
     if (-not $IsWindows -or $PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion.Major -lt 7) {
@@ -70,6 +88,8 @@ function Read-Configuration([string] $Path) {
         }
     }
     if (-not $config.Paths.Shortcut) { $config.Paths.Shortcut = [IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Music Sync.lnk') }
+    $script:DiagnosticsConfig = $config
+    Write-SyncDiagnostic "[config] Loaded protected JSON: $Path"
     $config
 }
 
@@ -230,6 +250,7 @@ function Get-MatchResult([hashtable] $Track, [object[]] $Index, [hashtable] $Con
 }
 
 function Resolve-SourcePath([string] $ApiPath, [hashtable] $Config) {
+    Write-SyncDiagnostic "[mapping] API path='$ApiPath'; root='$($Config.Source.Root)'; prefix='$($Config.Source.ApiPathPrefix)'" $Config
     $relative = $ApiPath.Replace('\', '/')
     $prefix = ([string]$Config.Source.ApiPathPrefix).Replace('\', '/')
     if ($prefix) {
@@ -244,10 +265,13 @@ function Resolve-SourcePath([string] $ApiPath, [hashtable] $Config) {
     if (-not (Test-WithinPath $path $Config.Source.Root)) { throw 'Source path escapes configured library root.' }
     Assert-NoReparsePoint $path
     if ([IO.Path]::GetExtension($path) -ine '.flac') { throw 'Source is not a FLAC file.' }
+    Write-SyncDiagnostic "[mapping] Resolved source: $path" $Config
     $path
 }
 
 function Invoke-Navidrome([string] $Endpoint, [hashtable] $Config, [hashtable] $Parameters = @{}) {
+    Write-SyncDiagnostic "[api] POST $Endpoint (authentication fields omitted)" $Config
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     # POST keeps credentials out of URLs, request exception text, and common URL access logs.
     $salt = [Guid]::NewGuid().ToString('N')
     $bytes = [Text.Encoding]::UTF8.GetBytes($Config.Navidrome.Password + $salt)
@@ -256,12 +280,19 @@ function Invoke-Navidrome([string] $Endpoint, [hashtable] $Config, [hashtable] $
     $body = @{ u = $Config.Navidrome.Username; t = $token; s = $salt; v = '1.16.1'; c = 'Music-Sync'; f = 'json' }
     foreach ($key in $Parameters.Keys) { $body[$key] = $Parameters[$key] }
     try {
-        $response = Invoke-RestMethod -Method Post -Uri ($Config.Navidrome.Url.TrimEnd('/') + '/rest/' + $Endpoint + '.view') -Body $body -TimeoutSec $Config.Navidrome.TimeoutSeconds -MaximumRedirection 0
+        $response = Invoke-RestMethod -Method Post -Uri ($Config.Navidrome.Url.TrimEnd('/') + '/rest/' + $Endpoint + '.view') -Body $body -TimeoutSec $Config.Navidrome.TimeoutSeconds -MaximumRedirection 0 -Verbose:$false -Debug:$false
         $data = $response.'subsonic-response' | ConvertTo-Json -Depth 50 | ConvertFrom-Json -AsHashtable
-    } catch { throw "Navidrome $Endpoint request failed. Check URL, connectivity, TLS and credentials (details suppressed)." }
+    } catch {
+        $status = 'unavailable'
+        if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response -and $_.Exception.Response.PSObject.Properties['StatusCode']) { $status = [int]$_.Exception.Response.StatusCode }
+        Write-SyncDiagnostic "[api] $Endpoint failed; HTTP status=$status; exception=$($_.Exception.GetType().Name). Response body and request credentials omitted." $Config
+        throw "Navidrome $Endpoint request failed. Check URL, connectivity, TLS and credentials (details suppressed)."
+    }
     if (-not $data -or $data.status -ne 'ok') {
+        Write-SyncDiagnostic "[api] $Endpoint returned a server-level error; server message omitted." $Config
         throw "Navidrome $Endpoint rejected the request (server message suppressed to protect credentials)."
     }
+    Write-SyncDiagnostic "[api] $Endpoint succeeded in $($timer.ElapsedMilliseconds) ms" $Config
     $data
 }
 
@@ -271,6 +302,7 @@ function Get-PlaylistSnapshot([hashtable] $Config) {
     $available = @()
     if ($list.ContainsKey('playlists') -and $list.playlists.ContainsKey('playlist')) { $available = @($list.playlists.playlist) }
     $playlists = @($available | Where-Object { $_.name -ceq $Config.PlaylistName })
+    Write-SyncDiagnostic "[playlist] $($available.Count) accessible playlists; $($playlists.Count) exact name matches" $Config
     if ($playlists.Count -ne 1) { throw "Expected exactly one exact playlist-name match; found $($playlists.Count)." }
     $result = Invoke-Navidrome 'getPlaylist' $Config @{ id = $playlists[0].id }
     $entries = @()
@@ -317,10 +349,12 @@ function Save-SyncState([hashtable] $State, [string] $Path) {
     try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
     if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($temp, $Path, $Path + '.bak', $true) }
     else { [IO.File]::Move($temp, $Path) }
+    Write-SyncDiagnostic "[journal] Saved $($State.Tracks.Count) track records: $Path"
 }
 
 function Set-TrackStage([hashtable] $Record, [string] $Stage, [string] $Reason = '') {
     $Record.Stage = $Stage; $Record.Reason = $Reason; $Record.UpdatedUtc = [DateTime]::UtcNow.ToString('o')
+    Write-SyncDiagnostic "[track $($Record.Track.id)] stage=$Stage; reason=$Reason"
 }
 
 function New-TrackRecord([hashtable] $Track, [string] $Playlist) {
@@ -333,9 +367,11 @@ function Confirm-Track([hashtable] $Record, [hashtable] $Media, [string] $Method
     $Record.Destination = $Media.Path
     $Record.MatchEvidence = @{ Method = $Method; Duration = $Media.Duration; Tags = $Media.Tags; ConfirmedUtc = [DateTime]::UtcNow.ToString('o') }
     Set-TrackStage $Record 'Confirmed'
+    Write-SyncDiagnostic "[confirmed $($Record.Track.id)] destination='$($Media.Path)'; evidence=$Method"
 }
 
 function Get-ManagedIndex([hashtable] $Config) {
+    Write-SyncDiagnostic "[scan] Inspecting managed media: $($Config.AppleMusic.MediaFolder); import folder excluded" $Config
     $index = [Collections.Generic.List[object]]::new()
     $warnings = [Collections.Generic.List[string]]::new()
     # Enumerate ourselves so reparse points and excluded trees are never followed.
@@ -351,11 +387,12 @@ function Get-ManagedIndex([hashtable] $Config) {
                 $queue.Enqueue($item.FullName); continue
             }
             if ($item.Extension -notin @('.m4a','.mp3','.aac','.wav','.aiff','.aif','.flac','.mp4')) { continue }
-            try { $index.Add((Get-MediaInfo $item.FullName $Config)) }
+            try { Write-SyncDiagnostic "[scan] Probe: $($item.FullName)" $Config; $index.Add((Get-MediaInfo $item.FullName $Config)) }
             catch { $warnings.Add("Cannot inspect managed file: $($item.FullName)") }
         }
     }
     # An incomplete index cannot establish that a track is missing.
+    Write-SyncDiagnostic "[scan] $($index.Count) media files indexed; $($warnings.Count) warnings" $Config
     @{ Items = $index.ToArray(); Warnings = $warnings.ToArray(); Complete = $warnings.Count -eq 0 }
 }
 
@@ -432,12 +469,15 @@ function Assert-ConvertedMedia([hashtable] $Source, [string] $Path, [hashtable] 
 function Convert-Track([string] $InputPath, [string] $OutputPath, [hashtable] $Config) {
     try {
         $source = Get-MediaInfo $InputPath $Config
+        Write-SyncDiagnostic "[transcode] Source=$InputPath; codec=$($source.Codec); bits=$($source.Bits); rate=$($source.Rate); channels=$($source.Channels); artwork=$($source.Artwork)" $Config
         $args = Get-TranscodeArguments $source $InputPath ($OutputPath + '.partial')
+        Write-SyncDiagnostic "[transcode] Target=ALAC 16-bit/44100 Hz; dither=$(if ($source.Bits -eq 24) {'triangular'} else {'none'}); output=$OutputPath" $Config
         Assert-Decodable $InputPath $Config
         $result = Invoke-Tool $Config.Tools.FFmpeg $args
         if ($result.ExitCode -ne 0) { throw "Transcode failed: $($result.Error)" }
         [void](Assert-ConvertedMedia $source ($OutputPath + '.partial') $Config)
         [IO.File]::Move(($OutputPath + '.partial'), $OutputPath, $true)
+        Write-SyncDiagnostic '[transcode] Output passed profile, metadata, artwork and full-decode validation; recording SHA-256' $Config
         @{ Success = $true; Hash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash; Reason = ''; Skipped = $false }
     } catch {
         if (Test-Path -LiteralPath ($OutputPath + '.partial')) { Remove-Item -LiteralPath ($OutputPath + '.partial') -Force }
@@ -446,6 +486,7 @@ function Convert-Track([string] $InputPath, [string] $OutputPath, [hashtable] $C
 }
 
 function Assert-Configuration([hashtable] $Config) {
+    Write-SyncDiagnostic '[preflight] Checking configuration, executable paths and folder access' $Config
     foreach ($setting in @(
         @{Section='Navidrome';Key='AllowHttp'}, @{Section='AppleMusic';Key='CopySettingConfirmed'},
         @{Section='Matching';Key='IgnoreCase'}, @{Section='Matching';Key='CollapseWhitespace'}
@@ -475,6 +516,7 @@ function Assert-Configuration([hashtable] $Config) {
         catch { throw "$tool executable is unavailable; configure its full path." }
         $result = Invoke-Tool $Config.Tools[$tool] @('-version')
         if ($result.ExitCode -ne 0) { throw "$tool version check failed." }
+        Write-SyncDiagnostic "[preflight] $tool executable=$($Config.Tools[$tool]); version=$(($result.Output -split '\r?\n')[0])" $Config
     }
     foreach ($path in @($Config.Source.Root, $Config.AppleMusic.MediaFolder, $Config.AppleMusic.ImportFolder)) {
         if (-not (Test-Path -LiteralPath $path -PathType Container)) { throw "Configured directory is unavailable: $path" }
@@ -575,6 +617,7 @@ function Remove-OwnedArtifacts([hashtable] $Record, [hashtable] $State, [hashtab
         if (-not (Test-WithinPath $Record.Import $Config.AppleMusic.ImportFolder)) { throw 'Journal import path is outside the configured import folder.' }
         if (Test-Artifact $Record.Import $Record.OutputHash) {
             Remove-Item -LiteralPath $Record.Import -Force; $Counts.LeftoversDeleted++
+            Write-SyncDiagnostic "[cleanup $($Record.Track.id)] Deleted positively confirmed import leftover: $($Record.Import)" $Config
         } else { $Counts.Warnings += "Confirmed track has a changed import leftover; retained: $($Record.Import)" }
     }
     foreach ($path in @($Record.Copy, $Record.Output)) {
@@ -594,6 +637,7 @@ function Update-Reconciliation([hashtable] $State, [hashtable] $Snapshot, [objec
     foreach ($record in $State.Tracks.Values) {
         if ($record.Stage -eq 'Confirmed') { continue }
         $match = Get-MatchResult $record.Track $Index $Config
+        Write-SyncDiagnostic "[match $($record.Track.id)] $($match.Kind); candidates=$($match.Candidates.Count); duration=$($record.Track.duration)s; API path='$($record.Track.path)'" $Config
         $record.Candidates = @($match.Candidates | ForEach-Object Path)
         if ($match.Kind -eq 'Unique') {
             Confirm-Track $record $match.Candidates[0] 'MetadataDurationReconciliation'
@@ -634,7 +678,7 @@ function Invoke-MatchReview([hashtable] $State, [object[]] $Index, [hashtable] $
 
 function Receive-Transcode([hashtable] $Work, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts) {
     [void](Wait-Job $Work.Job)
-    $result = @(Receive-Job $Work.Job -ErrorAction SilentlyContinue)
+    $result = @(Receive-Job $Work.Job -ErrorAction SilentlyContinue -Verbose:$script:DiagnosticsEnabled)
     $record = $State.Tracks[$Work.Id]
     if ($Work.Job.State -eq 'Completed' -and $result.Count -eq 1 -and $result[0].Success) {
         $record.OutputHash = $result[0].Hash
@@ -670,6 +714,7 @@ function Invoke-Processing([object[]] $Records, [hashtable] $State, [hashtable] 
                     Assert-NoReparsePoint $artifact
                 }
                 if (Test-Artifact $record.Output $record.OutputHash) {
+                    Write-SyncDiagnostic "[recovery $id] Reusing a SHA-256-verified completed output" $Config
                     # Hash proves it is the previously fully validated output.
                     Set-TrackStage $record 'TranscodeComplete'; $Counts.TranscodesReused++
                     Save-SyncState $State $Config.Paths.StateFile; continue
@@ -677,16 +722,18 @@ function Invoke-Processing([object[]] $Records, [hashtable] $State, [hashtable] 
                 if (-not (Test-Artifact $record.Copy $record.CopyHash)) {
                     Set-TrackStage $record 'CopyInProgress'; Save-SyncState $State $Config.Paths.StateFile
                     $record.CopyHash = Copy-VerifiedSource $record.Source $record.Copy
+                    Write-SyncDiagnostic "[copy $id] SHA-256 verified: '$($record.Source)' -> '$($record.Copy)'" $Config
                     Set-TrackStage $record 'CopyComplete'; $Counts.CopiesCompleted++
                     Save-SyncState $State $Config.Paths.StateFile
-                } else { $Counts.CopiesReused++ }
+                } else { $Counts.CopiesReused++; Write-SyncDiagnostic "[recovery $id] Reusing a SHA-256-verified source copy" $Config }
                 Set-TrackStage $record 'TranscodeInProgress'; Save-SyncState $State $Config.Paths.StateFile
                 Write-Host "Transcoding: $($record.Track.artist) - $($record.Track.title)"
                 $job = Start-ThreadJob -ScriptBlock {
-                    param($module, $inputFile, $outputFile, $config)
-                    Import-Module $module
+                    param($module, $inputFile, $outputFile, $config, $diagnostics)
+                    Import-Module $module -Verbose:$false
+                    Set-MusicSyncDiagnostics -Enabled $diagnostics -Config $config
                     Convert-Track $inputFile $outputFile $config
-                } -ArgumentList $script:ModuleFile, $record.Copy, $record.Output, $Config
+                } -ArgumentList $script:ModuleFile, $record.Copy, $record.Output, $Config, $script:DiagnosticsEnabled
                 $jobs.Add(@{ Id = $id; Job = $job })
             } catch {
                 if ($record.Stage -eq 'CopyInProgress') { $Counts.CopiesFailed++ }
@@ -703,7 +750,8 @@ function Invoke-Processing([object[]] $Records, [hashtable] $State, [hashtable] 
 }
 
 function Start-AppleMusic([hashtable] $Config) {
-    if (Get-Process -Name $Config.AppleMusic.ProcessName -ErrorAction SilentlyContinue) { return }
+    if (Get-Process -Name $Config.AppleMusic.ProcessName -ErrorAction SilentlyContinue) { Write-SyncDiagnostic '[apple] Apple Music is already running' $Config; return }
+    Write-SyncDiagnostic '[apple] Starting configured Apple Music application' $Config
     if ([string]::IsNullOrWhiteSpace($Config.AppleMusic.LaunchTarget)) { throw 'Apple Music is not running and LaunchTarget is not configured.' }
     Start-Process -FilePath $Config.AppleMusic.LaunchTarget -WindowStyle Hidden | Out-Null
     for ($i = 0; $i -lt 20; $i++) {
@@ -733,6 +781,7 @@ function Submit-ImportBatch([object[]] $Records, [hashtable] $State, [hashtable]
             Save-SyncState $State $Config.Paths.StateFile
             # Never overwrite an existing import file. A crash from this point is uncertain.
             [IO.File]::Move($stage, $destination)
+            Write-SyncDiagnostic "[import $($record.Track.id)] Handed off complete file: $destination" $Config
             $record.SubmittedUtc = [DateTime]::UtcNow.ToString('o')
             Set-TrackStage $record 'Submitted'; $Counts.Submitted++
             Save-SyncState $State $Config.Paths.StateFile
@@ -767,9 +816,29 @@ function Remove-EmptyWorkDirectories([hashtable] $Config) {
 
 function Protect-ReportText([string] $Text, [hashtable] $Config) {
     foreach ($secret in @($Config.Navidrome.Password, $Config.Navidrome.Username)) {
-        if ($secret) { $Text = $Text.Replace([string]$secret, '[REDACTED]') }
+        if ($secret) {
+            $jsonString = ConvertTo-Json -InputObject ([string]$secret) -Compress
+            $variants = @([string]$secret, [Uri]::EscapeDataString([string]$secret), $jsonString.Substring(1, $jsonString.Length - 2))
+            foreach ($variant in $variants | Select-Object -Unique | Sort-Object Length -Descending) {
+                if ($variant) { $Text = $Text.Replace($variant, '[REDACTED]') }
+            }
+        }
     }
     $Text
+}
+
+function Protect-ReportData($Data, [hashtable] $Config) {
+    if ($Data -is [string]) { return Protect-ReportText $Data $Config }
+    if ($Data -is [Collections.IDictionary]) {
+        $clean = [ordered]@{}
+        foreach ($key in $Data.Keys) { $clean[$key] = Protect-ReportData $Data[$key] $Config }
+        return $clean
+    }
+    if ($Data -is [Collections.IEnumerable]) {
+        $items = @(foreach ($item in $Data) { Protect-ReportData $item $Config })
+        return ,$items
+    }
+    $Data
 }
 
 function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts, [string] $Fatal = '', [switch] $Quiet) {
@@ -780,26 +849,56 @@ function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Con
         Command = $Command; Utc = [DateTime]::UtcNow.ToString('o'); Playlist = $Config.PlaylistName
         SnapshotSize = $(if ($State.LastSnapshot) { @($State.LastSnapshot.Entries).Count } else { 0 })
         Counts = $Counts; Fatal = $Fatal
+        SourceMapping = @{ Root = $Config.Source.Root; ApiPathPrefix = $Config.Source.ApiPathPrefix }
         Ambiguous = @($State.Tracks.Values | Where-Object Stage -eq 'Ambiguous').Count
         RetryOrReview = $pending.Count; ImportFilesRetained = $unresolvedFiles.Count
         Capacity = 'iPod capacity not checked. Verify capacity and selection in Apple Devices.'
         NextAction = $(if ($Command -in @('Sync','Start') -and -not $Fatal -and $pending.Count -eq 0) { 'Preparation complete. Press Sync manually in Apple Devices.' } else { 'Resolve reported issues; inspect Apple Devices capacity/selection before manually syncing.' })
-        Tracks = @($pending | ForEach-Object { @{ Id = $_.Track.id; Artist = $_.Track.artist; Title = $_.Track.title; Stage = $_.Stage; Reason = $_.Reason; Import = $_.Import; Candidates = $_.Candidates } })
+        Tracks = @($pending | ForEach-Object { @{ Id = $_.Track.id; Artist = $_.Track.artist; Title = $_.Track.title; Stage = $_.Stage; Reason = $_.Reason; ApiPath = $_.Track.path; SourcePath = $_.Source; Import = $_.Import; Candidates = $_.Candidates } })
     }
     $name = 'MusicSync-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
-    $json = Protect-ReportText ($report | ConvertTo-Json -Depth 40) $Config
+    $json = Protect-ReportData $report $Config | ConvertTo-Json -Depth 40
     Set-Content -LiteralPath (Join-Path $Config.Paths.Reports ($name + '.json')) -Value $json -Encoding utf8
     $text = [Collections.Generic.List[string]]::new()
     $text.Add("Music-Sync $Command — $($report.Playlist)")
     $text.Add("Snapshot: $($report.SnapshotSize) tracks; unresolved/retry/review: $($report.RetryOrReview)")
     foreach ($key in $Counts.Keys | Sort-Object) { $text.Add("${key}: $($Counts[$key] -join '; ')") }
     $text.Add("Import files retained: $($report.ImportFilesRetained); ambiguous: $($report.Ambiguous)")
+    $text.Add("Source mapping: root='$($Config.Source.Root)'; API prefix='$($Config.Source.ApiPathPrefix)'")
     if ($Fatal) { $text.Add("STOPPED: $Fatal") }
-    foreach ($track in $report.Tracks) { $text.Add("[$($track.Stage)] $($track.Artist) - $($track.Title): $($track.Reason)") }
+    $summaryLines = @($text.ToArray())
+    foreach ($track in $report.Tracks) {
+        $text.Add("[$($track.Stage)] $($track.Artist) - $($track.Title): $($track.Reason)")
+        $text.Add("  API path: $($track.ApiPath)")
+        if ($track.SourcePath) { $text.Add("  Windows path: $($track.SourcePath)") }
+    }
     $text.Add($report.Capacity); $text.Add($report.NextAction)
     $output = Protect-ReportText ($text -join [Environment]::NewLine) $Config
     Set-Content -LiteralPath (Join-Path $Config.Paths.Reports ($name + '.txt')) -Value $output -Encoding utf8
-    if (-not $Quiet) { Write-Host $output }
+    if (-not $Quiet) {
+        if ($script:DiagnosticsEnabled) { Write-Host $output }
+        else {
+            $console = [Collections.Generic.List[string]]::new()
+            foreach ($line in $summaryLines) { $console.Add($line) }
+            foreach ($group in @($report.Tracks | Where-Object Reason | Group-Object Reason | Sort-Object Count -Descending | Select-Object -First 5)) {
+                $console.Add("$($group.Count) track(s): $($group.Name)")
+            }
+            foreach ($track in @($report.Tracks | Select-Object -First 5)) {
+                $console.Add("[$($track.Stage)] $($track.Artist) - $($track.Title): $($track.Reason)")
+            }
+            if ($report.Tracks.Count -gt 5) { $console.Add("... $($report.Tracks.Count - 5) more track details are in the saved report. Use -Verbose or menu V for diagnostics.") }
+            if (@($report.Tracks | Where-Object Reason -eq 'API path does not match configured prefix.').Count) {
+                $example = $report.Tracks | Where-Object Reason -eq 'API path does not match configured prefix.' | Select-Object -First 1
+                $console.Add("Example Navidrome path: $($example.ApiPath)")
+                $console.Add('Check Source.ApiPathPrefix in Edit config against that actual path. No mapping was changed automatically.')
+                if ($example.ApiPath -and -not $example.ApiPath.StartsWith('/') -and -not $example.ApiPath.Contains(':')) {
+                    $console.Add('That example path is relative. If Source.Root is its library root, use "ApiPathPrefix": "".')
+                }
+            }
+            $console.Add($report.Capacity); $console.Add($report.NextAction)
+            Write-Host (Protect-ReportText ($console -join [Environment]::NewLine) $Config)
+        }
+    }
     Write-Host "Report: $(Join-Path $Config.Paths.Reports ($name + '.txt'))"
     # Only our named report files expire. Never touch journal or recovery files.
     Get-ChildItem -LiteralPath $Config.Paths.Reports -File | Where-Object {
@@ -821,6 +920,7 @@ function Request-FirstImportApproval {
 function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $ApproveFirstImport) {
     Assert-Runtime
     $config = Read-Configuration (Get-FullPath $ConfigPath)
+    Write-SyncDiagnostic "[run] command=$Command; config=$ConfigPath; workers=$($config.Processing.TranscodeWorkers); wait=$($config.AppleMusic.WaitSeconds)s" $config
     Assert-Configuration $config
     $lock = $null; $state = $null; $fatal = ''
     $counts = @{ AlreadyConfirmed = 0; Reconciled = 0; Selected = 0; CopiesCompleted = 0; CopiesFailed = 0
@@ -911,6 +1011,7 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         $counts.Cleanup = Remove-EmptyWorkDirectories $config
     } catch {
         $fatal = Protect-ReportText $_.Exception.Message $config
+        Write-SyncDiagnostic "[run] Stopped: $fatal" $config
         throw [InvalidOperationException]::new($fatal)
     } finally {
         try {

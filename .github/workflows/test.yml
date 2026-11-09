@@ -26,3 +26,4 @@ jobs:
           ./tests/Run-Tests.ps1
           ./tests/Test-Menu.ps1
           ./tests/Test-Setup.ps1
+          ./tests/Test-Diagnostics.ps1

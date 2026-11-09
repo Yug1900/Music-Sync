@@ -53,6 +53,9 @@ try {
     Assert ($result.Calls.Count -eq 2 -and $result.Transcript -match 'Fixture action failed') 'Action error returns to menu for another choice'
     $result = Invoke-MenuFixture @()
     Assert ($result.Calls.Count -eq 0) 'End of input exits without a busy loop'
+    $result = Invoke-MenuFixture @('V','S','V','S','0')
+    Assert ($result.Calls[0].VerboseMode -and -not $result.Calls[1].VerboseMode) 'Menu V toggles diagnostics for subsequent actions without running a workflow itself'
+    Assert ($result.Transcript -match 'Verbose: ON' -and $result.Transcript -match 'Verbose: OFF') 'Menu shows current diagnostics state'
 
     # Smoke-test the real entry script with redirected native stdin, without config or live actions.
     $info = [Diagnostics.ProcessStartInfo]::new()

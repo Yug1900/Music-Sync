@@ -8,6 +8,7 @@ work/
 reports/
 *.partial
 *.tmp
+diagnostics*.log
 TestResults/
 .test-work/
 .DS_Store

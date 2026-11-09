@@ -38,6 +38,8 @@ The next prompt asks how Navidrome track paths relate to that root:
 
 Use an actual API track path or check your server's library mapping. Do not infer it from these examples. Start checks the resolved source files before importing.
 
+If the report says **API path does not match configured prefix**, run `./Music-Sync.ps1 DryRun -Verbose` or enable **V** in the menu. Compare the logged API path with `Source.ApiPathPrefix`. A path such as `Artist/Album/01.flac` is already relative and requires an empty prefix when the source root is its library root. A server path starting with `/music/` needs that prefix removed. Edit the configuration, then repeat the dry run. The workflow never guesses or rewrites your mapping automatically.
+
 ## 5. Find the managed-media folder
 
 Open **Apple Music > Settings > Files** and locate the active Media folder. Copy that path into the wizard. If the wizard suggests a discovered folder, compare it with the setting before accepting it. [Apple's Files settings documentation](https://support.apple.com/en-ca/guide/music-windows/mus0f5accea/windows).

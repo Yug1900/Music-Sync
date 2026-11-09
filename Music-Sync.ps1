@@ -26,6 +26,9 @@ Explain setup, operations, recovery and direct command equivalents.
 .EXAMPLE
 ./Music-Sync.ps1 DryRun
 Preview processing without submitting audio or changing the manifest.
+.EXAMPLE
+./Music-Sync.ps1 DryRun -Verbose
+Show detailed stage, path, matching and timing diagnostics without importing.
 #>
 [CmdletBinding()]
 param(
@@ -41,6 +44,7 @@ if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion.Major -lt
     throw 'Music-Sync requires PowerShell 7 or later. Install PowerShell 7 and launch with pwsh.exe.'
 }
 $ErrorActionPreference = 'Stop'
+$verboseMode = $VerbosePreference -eq 'Continue'
 try {
     if ([IO.Path]::GetExtension($ConfigPath) -ieq '.ps1') {
         $ConfigPath = [IO.Path]::ChangeExtension($ConfigPath, '.json')
@@ -48,15 +52,16 @@ try {
     }
     if ($ApproveFirstImport -and $Command -notin @('Sync','Start')) { throw 'Use -ApproveFirstImport with Sync or Start, or approve it inside the workflow.' }
     if ($InstallShortcut -and $Command -ne 'Setup') { throw 'Use -InstallShortcut with the explicit Setup command, or choose it inside the menu.' }
-    Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Menu.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Menu.psm1') -Force -Verbose:$false
     if ($Command -eq 'Help') {
         Show-MusicSyncHelp
     } else {
-        Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.psm1') -Force
-        Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Setup.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.psm1') -Force -Verbose:$false
+        Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Setup.psm1') -Force -Verbose:$false
         $entryScriptPath = $PSCommandPath
         $execute = {
             param($Request)
+            Set-MusicSyncDiagnostics -Enabled $Request.VerboseMode
             if ($Request.Command -eq 'EditConfig') {
                 if (-not (Test-Path -LiteralPath $Request.ConfigPath -PathType Leaf)) { throw 'Configuration does not exist. Choose option 1 to create it first.' }
                 # Notepad is an explicitly selected interactive editor; no browser is used.
@@ -73,9 +78,9 @@ try {
             }
         }
         if ($Command -eq 'Menu') {
-            Show-MusicSyncMenu -ConfigPath $ConfigPath -ExecuteAction $execute
+            Show-MusicSyncMenu -ConfigPath $ConfigPath -ExecuteAction $execute -VerboseMode $verboseMode
         } else {
-            & $execute @{ Command = $Command; ConfigPath = $ConfigPath; ApproveFirstImport = [bool]$ApproveFirstImport; InstallShortcut = [bool]$InstallShortcut }
+            & $execute @{ Command = $Command; ConfigPath = $ConfigPath; ApproveFirstImport = [bool]$ApproveFirstImport; InstallShortcut = [bool]$InstallShortcut; VerboseMode = $verboseMode }
         }
     }
 } catch {

@@ -9,7 +9,7 @@ function Read-MusicSyncInput([string] $Prompt) {
     Read-Host $Prompt
 }
 
-function Get-MusicSyncMenuOptions([bool] $ConfigExists = $false, [bool] $Advanced = $false) {
+function Get-MusicSyncMenuOptions([bool] $ConfigExists = $false, [bool] $Advanced = $false, [bool] $VerboseMode = $false) {
     @(
         @{ Key = 'S'; Command = 'Start'; Group = 'WORKFLOW'; Title = 'Start'; Description = $(if ($ConfigExists) { 'Check settings, match, convert and import.' } else { 'Create settings, then run the whole workflow.' }) }
         if (-not $ConfigExists) {
@@ -29,6 +29,7 @@ function Get-MusicSyncMenuOptions([bool] $ConfigExists = $false, [bool] $Advance
         @{ Key = 'A'; Command = 'Advanced'; Group = 'TOOLS'; Title = $(if ($Advanced) { 'Hide advanced' } else { 'Advanced actions' }); Description = 'Run individual steps or install a shortcut.' }
         }
         @{ Key = '9'; Command = 'ConfigPath'; Group = 'TOOLS'; Title = 'Choose config file'; Description = 'Use another trusted config this session.' }
+        @{ Key = 'V'; Command = 'VerboseMode'; Group = 'TOOLS'; Title = $(if ($VerboseMode) { 'Verbose: ON' } else { 'Verbose: OFF' }); Description = 'Toggle paths, timings and track diagnostics.' }
         @{ Key = 'H'; Command = 'Help'; Group = 'TOOLS'; Title = 'Help & guide'; Description = 'Detailed instructions and command examples.' }
         @{ Key = '0'; Command = 'Exit'; Group = 'TOOLS'; Title = 'Exit'; Description = 'Close Music-Sync.' }
     )
@@ -88,10 +89,15 @@ Direct command equivalents (PowerShell 7):
   ./Music-Sync.ps1 Setup -InstallShortcut   # Install guided-Start shortcut
   ./Music-Sync.ps1 Help                      # This guide
   ./Music-Sync.ps1 -?                        # PowerShell parameter help
+  ./Music-Sync.ps1 -Verbose                  # Menu with diagnostics enabled
+  ./Music-Sync.ps1 Start -Verbose            # Guided workflow with diagnostics
+  ./Music-Sync.ps1 DryRun -Verbose           # Diagnose without importing
   ./Music-Sync.ps1 -ConfigPath 'C:\MyConfig\Music-Sync.Config.json'
 
 An action failure returns you to the menu so you can fix configuration or try
 another action. Ctrl+C stops the current operation; journal recovery applies.
+Menu V toggles verbose output for this session. Passwords and authentication
+tokens are omitted. Full per-track reports are saved in either mode.
 '@
 }
 
@@ -99,12 +105,13 @@ function Show-MusicSyncMenu {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [string] $ConfigPath,
-        [Parameter(Mandatory)] [scriptblock] $ExecuteAction
+        [Parameter(Mandatory)] [scriptblock] $ExecuteAction,
+        [bool] $VerboseMode = $false
     )
     $advanced = $false
     while ($true) {
         $exists = Test-Path -LiteralPath $ConfigPath -PathType Leaf
-        $options = Get-MusicSyncMenuOptions -ConfigExists $exists -Advanced $advanced
+        $options = Get-MusicSyncMenuOptions -ConfigExists $exists -Advanced $advanced -VerboseMode $VerboseMode
         Write-Host ''
         Write-Host '  █▀▄▀█ █ █ █▀ █ █▀▀   █▀ █▄█ █▄ █ █▀▀' -ForegroundColor Cyan
         Write-Host '  █ ▀ █ █▄█ ▄█ █ █▄▄   ▄█  █  █ ▀█ █▄▄' -ForegroundColor Cyan
@@ -133,6 +140,7 @@ function Show-MusicSyncMenu {
         if (-not $selected.Count) { Write-Host 'Choose one of the listed numbers, H for help, or 0 to exit.'; continue }
         $option = $selected[0]
         if ($option.Command -eq 'Exit') { return }
+        if ($option.Command -eq 'VerboseMode') { $VerboseMode = -not $VerboseMode; continue }
         if ($option.Command -eq 'Advanced') { $advanced = -not $advanced; continue }
         if ($option.Command -eq 'Help') { Show-MusicSyncHelp; continue }
         if ($option.Command -eq 'ConfigPath') {
@@ -146,7 +154,7 @@ function Show-MusicSyncMenu {
             }
             continue
         }
-        $request = @{ Command = $option.Command; ConfigPath = $ConfigPath; ApproveFirstImport = $false; InstallShortcut = $false }
+        $request = @{ Command = $option.Command; ConfigPath = $ConfigPath; ApproveFirstImport = $false; InstallShortcut = $false; VerboseMode = $VerboseMode }
         if ($option.Command -eq 'FirstImport') {
             Write-Host 'This action submits real music to Apple Music. Review a dry run and verify the copy setting first.' -ForegroundColor Yellow
             if ((Read-MusicSyncInput 'Type IMPORT to approve, or press Enter to cancel') -cne 'IMPORT') {
