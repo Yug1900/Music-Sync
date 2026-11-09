@@ -15,7 +15,7 @@ function Get-MusicSyncMenuOptions([bool] $ConfigExists = $false, [bool] $Advance
         if (-not $ConfigExists) {
         @{ Key = '1'; Command = 'Configure'; Group = 'SETTINGS'; Title = 'Create config'; Description = 'Fill required settings in a guided setup.' }
         } else {
-        @{ Key = '2'; Command = 'EditConfig'; Group = 'SETTINGS'; Title = 'Edit config'; Description = 'Change settings in Notepad.' }
+        @{ Key = '2'; Command = 'EditConfig'; Group = 'SETTINGS'; Title = 'Edit config'; Description = 'Essentials and Advanced settings in the app.' }
         }
         if ($ConfigExists -and $Advanced) {
         @{ Key = '3'; Command = 'DryRun'; Group = 'PREPARE & SYNC'; Title = 'Dry run'; Description = 'Preview missing tracks; no imports.' }
@@ -62,6 +62,9 @@ Configuration:
   Keep the readable credential file local and protected. The menu shows its
   location, never its contents. Option 9 changes the path for this session.
   Old template-style .ps1 settings are migrated as data; scripts are not run.
+  Edit config opens Essentials and Advanced tabs inside this terminal. Select a
+  field by number; blank keeps it, /clear clears optional fields, /cancel goes
+  back. S saves edits from both tabs; D discards. Passwords stay hidden.
 
 What live Sync does:
   Snapshot the playlist once; skip confirmed music; copy eligible FLACs locally;

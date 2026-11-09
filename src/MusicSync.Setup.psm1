@@ -205,4 +205,4 @@ function Initialize-GuidedConfiguration([string] $ConfigPath, [string] $ScriptPa
     $true
 }
 
-Export-ModuleMember -Function Initialize-GuidedConfiguration, Set-ConfigurationTextValue, Save-SetupChanges
+Export-ModuleMember -Function Initialize-GuidedConfiguration, Set-ConfigurationTextValue, Save-SetupChanges, Read-SetupInput

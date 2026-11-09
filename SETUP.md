@@ -58,7 +58,7 @@ The workflow continues through preview and reconciliation automatically. It prom
 
 ## Editing JSON later
 
-The default config is `%LOCALAPPDATA%\Music-Sync\Music-Sync.Config.json`. The menu offers **Edit config** once it exists. Examples remain in its `_help` object; that object is ignored by the workflow. Keep real credentials out of the committed example file.
+The default config is `%LOCALAPPDATA%\Music-Sync\Music-Sync.Config.json`. Choose **Edit config** to change it within the application. The **Essentials** tab covers the connection, credentials, playlist, source mapping and media folders; the **Advanced** tab contains all remaining options. Select a field by number, read its explanation and enter a value. Use `/clear` to empty the API prefix, or leave an input blank to keep its value. Password input is hidden. **S** saves pending edits from both tabs; **D** discards them. You can still edit JSON manually if desired. Examples remain in its `_help` object; that object is ignored by the workflow. Keep real credentials out of the committed example file.
 
 JSON values use double quotes and `true`/`false`. Windows backslashes must be doubled in the file, for example `"Root": "M:\\Music"`. The wizard escapes these characters for you. `%LOCALAPPDATA%` and similar environment variables expand in path fields only. Password strings are always treated literally.
 

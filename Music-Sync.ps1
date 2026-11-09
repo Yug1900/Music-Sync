@@ -58,14 +58,14 @@ try {
     } else {
         Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.psm1') -Force -Verbose:$false
         Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Setup.psm1') -Force -Verbose:$false
+        Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Settings.psm1') -Force -Verbose:$false
         $entryScriptPath = $PSCommandPath
         $execute = {
             param($Request)
             Set-MusicSyncDiagnostics -Enabled $Request.VerboseMode
             if ($Request.Command -eq 'EditConfig') {
                 if (-not (Test-Path -LiteralPath $Request.ConfigPath -PathType Leaf)) { throw 'Configuration does not exist. Choose option 1 to create it first.' }
-                # Notepad is an explicitly selected interactive editor; no browser is used.
-                Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $Request.ConfigPath + '"') -Wait
+                Show-MusicSyncSettings -ConfigPath $Request.ConfigPath
             } elseif ($Request.Command -eq 'Setup') {
                 Initialize-MusicSync -ConfigPath $Request.ConfigPath -ScriptPath $entryScriptPath -InstallShortcut:$Request.InstallShortcut
             } elseif ($Request.Command -in @('Start','Configure')) {
