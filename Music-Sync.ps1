@@ -1,9 +1,36 @@
 #Requires -Version 7.0
+
+<#
+.SYNOPSIS
+Interactively prepare a Navidrome playlist for Apple Music and manual iPod sync.
+.DESCRIPTION
+With no command, open a terminal menu explaining every available action.
+Use Help for the workflow guide, or specify a command to run it directly.
+.PARAMETER Command
+Menu (default), Help, Setup, DryRun, Reconcile, Review or Sync.
+.PARAMETER ConfigPath
+Trusted, account-restricted PowerShell configuration script. Editable with examples.
+.PARAMETER ApproveFirstImport
+Explicitly approve the first live import. Use with the Sync command only.
+.PARAMETER InstallShortcut
+Install the desktop shortcut. Use with the Setup command only.
+.PARAMETER Pause
+Wait for Enter before closing after a direct command.
+.EXAMPLE
+./Music-Sync.ps1
+Open the interactive menu; no workflow action starts until selected.
+.EXAMPLE
+./Music-Sync.ps1 Help
+Explain setup, operations, recovery and direct command equivalents.
+.EXAMPLE
+./Music-Sync.ps1 DryRun
+Preview processing without submitting audio or changing the manifest.
+#>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('Setup', 'Reconcile', 'DryRun', 'Sync', 'Review')]
-    [string] $Command = 'Sync',
+    [ValidateSet('Menu', 'Help', 'Setup', 'Reconcile', 'DryRun', 'Sync', 'Review')]
+    [string] $Command = 'Menu',
     [string] $ConfigPath = (Join-Path $env:LOCALAPPDATA 'Music-Sync/Music-Sync.Config.ps1'),
     [switch] $ApproveFirstImport,
     [switch] $InstallShortcut,
@@ -14,11 +41,31 @@ if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion.Major -lt
 }
 $ErrorActionPreference = 'Stop'
 try {
-    Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.psm1') -Force
-    if ($Command -eq 'Setup') {
-        Initialize-MusicSync -ConfigPath $ConfigPath -ScriptPath $PSCommandPath -InstallShortcut:$InstallShortcut
+    if ($ApproveFirstImport -and $Command -ne 'Sync') { throw 'Use -ApproveFirstImport with the explicit Sync command, or approve it inside the menu.' }
+    if ($InstallShortcut -and $Command -ne 'Setup') { throw 'Use -InstallShortcut with the explicit Setup command, or choose it inside the menu.' }
+    Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Menu.psm1') -Force
+    if ($Command -eq 'Help') {
+        Show-MusicSyncHelp
     } else {
-        Invoke-MusicSync -Command $Command -ConfigPath $ConfigPath -ApproveFirstImport:$ApproveFirstImport
+        Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.psm1') -Force
+        $entryScriptPath = $PSCommandPath
+        $execute = {
+            param($Request)
+            if ($Request.Command -eq 'EditConfig') {
+                if (-not (Test-Path -LiteralPath $Request.ConfigPath -PathType Leaf)) { throw 'Configuration does not exist. Choose option 1 to create it first.' }
+                # Notepad is an explicitly selected interactive editor; no browser is used.
+                Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $Request.ConfigPath + '"') -Wait
+            } elseif ($Request.Command -eq 'Setup') {
+                Initialize-MusicSync -ConfigPath $Request.ConfigPath -ScriptPath $entryScriptPath -InstallShortcut:$Request.InstallShortcut
+            } else {
+                Invoke-MusicSync -Command $Request.Command -ConfigPath $Request.ConfigPath -ApproveFirstImport:$Request.ApproveFirstImport
+            }
+        }
+        if ($Command -eq 'Menu') {
+            Show-MusicSyncMenu -ConfigPath $ConfigPath -ExecuteAction $execute
+        } else {
+            & $execute @{ Command = $Command; ConfigPath = $ConfigPath; ApproveFirstImport = [bool]$ApproveFirstImport; InstallShortcut = [bool]$InstallShortcut }
+        }
     }
 } catch {
     # Do not print PowerShell invocation context: it may include configuration secrets.

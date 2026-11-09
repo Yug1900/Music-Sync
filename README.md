@@ -11,6 +11,20 @@ Prepare one named Navidrome playlist for Apple Music on Windows and a manually s
 
 The implementation uses .NET APIs available in PowerShell 7.0. Development tests currently run on PowerShell 7.6; CI runs the GitHub Windows runner's PowerShell 7.
 
+## Interactive menu
+
+Run this in PowerShell 7:
+
+```powershell
+./Music-Sync.ps1
+```
+
+The terminal menu explains every option before you choose it: create configuration, edit it in Notepad, preview a dry run, reconcile existing tracks, review uncertain matches, run Sync, approve the first live import, install the desktop shortcut, choose another configuration file, read help, or exit. No workflow action starts simply by opening the menu. Actions return to the menu when finished, including after a recoverable error.
+
+Use the numbered options in the suggested order for first-time setup. First-live-import approval requires typing `IMPORT`; choosing normal Sync does not grant that approval. No browser interface is involved. Changing the configuration path affects the current menu session only.
+
+You can still use the direct commands below. `./Music-Sync.ps1 Help` shows the built-in workflow guide, and `./Music-Sync.ps1 -?` shows detailed PowerShell parameter help. The desktop shortcut explicitly runs `Sync`, preserving one-click operation.
+
 ## Setup
 
 Run from PowerShell 7 in this folder:
@@ -84,9 +98,10 @@ Changing the server or Apple Music destination paths requires explicit state mig
 
 ```powershell
 ./tests/Run-Tests.ps1
+./tests/Test-Menu.ps1
 ```
 
-The dependency-free test harness generates real short FLACs and ALACs with FFmpeg under ignored `.test-work` folders. It covers conversion/artwork, matching, hashes, journal persistence, locks, interrupted handoffs, simulated imports, partial/delayed imports, repeat-run duplicate prevention, failed-worker isolation, configuration guards, and the Subsonic request contract. It never touches the configured real library, starts Apple Music, or contacts your server. Pass `-KeepArtifacts` to inspect fixtures.
+The dependency-free test harness generates real short FLACs and ALACs with FFmpeg under ignored `.test-work` folders. It covers conversion/artwork, matching, hashes, journal persistence, locks, interrupted handoffs, simulated imports, partial/delayed imports, repeat-run duplicate prevention, failed-worker isolation, configuration guards, and the Subsonic request contract. Menu tests cover dispatch, input validation, help, explicit first-import approval, error recovery, configuration selection, and the actual no-command entry point. Tests never touch the configured real library, start Apple Music, or contact your server. Pass `-KeepArtifacts` to the audio test harness to inspect fixtures.
 
 Real SMB mappings, installed-server behavior, Apple Music launching/import consumption, standalone shortcut execution, and manual iPod sync still require local setup and a separately approved live test.
 

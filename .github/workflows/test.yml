@@ -24,3 +24,4 @@ jobs:
             if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
           }
           ./tests/Run-Tests.ps1
+          ./tests/Test-Menu.ps1
