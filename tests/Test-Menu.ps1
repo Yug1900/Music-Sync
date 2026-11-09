@@ -30,7 +30,7 @@ function Invoke-MenuFixture([object[]] $Answers, [switch] $FailFirst) {
 try {
     $result = Invoke-MenuFixture @('0')
     Assert ($result.Calls.Count -eq 0) 'Opening/exiting menu performs no actions'
-    Assert ($result.Transcript -match 'Preview missing tracks' -and $result.Transcript -match 'copies|copying' -and $result.Transcript -match 'configuration') 'Descriptions appear before selection'
+    Assert ($result.Transcript -match 'Preview missing tracks' -and $result.Transcript -match 'Copy, convert' -and $result.Transcript -match 'configuration') 'Descriptions appear before selection'
     $result = Invoke-MenuFixture @('invalid','H','0')
     Assert ($result.Calls.Count -eq 0) 'Help and invalid choices perform no workflow actions'
     Assert ($result.Transcript -match 'MUSIC-SYNC GUIDE' -and $result.Transcript -match 'Choose one of') 'Help and invalid choice feedback'

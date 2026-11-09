@@ -11,17 +11,17 @@ function Read-MusicSyncInput([string] $Prompt) {
 
 function Get-MusicSyncMenuOptions {
     @(
-        @{ Key = '1'; Command = 'Setup'; Title = 'Create or secure configuration'; Description = 'Create the editable configuration script with examples if it is missing, or repair its Windows permissions. Existing values are preserved. Fill in your server, playlist and paths before running the workflow.' }
-        @{ Key = '2'; Command = 'EditConfig'; Title = 'Edit configuration in Notepad'; Description = 'Open your local PowerShell configuration script to edit connection details, paths and processing options. The menu never displays credentials. Run option 1 first if the file does not exist.' }
-        @{ Key = '3'; Command = 'DryRun'; Title = 'Preview missing tracks (dry run)'; Description = 'Read the playlist, inspect existing Apple Music files and check source audio. Write a report without saving reconciliation decisions, copying/transcoding audio, importing music or deleting recovery files. Start here after configuration.' }
-        @{ Key = '4'; Command = 'Reconcile'; Title = 'Record existing Apple Music matches'; Description = 'Compare the playlist with managed-media files and save unambiguous existing matches to prevent duplicate imports. Uncertain matches remain for review. This action updates local state but imports no music.' }
-        @{ Key = '5'; Command = 'Review'; Title = 'Review uncertain matches'; Description = 'Inspect candidate Apple Music paths in terminal prompts and explicitly select matching files. Each accepted decision is saved; skipped cases stay unresolved. This action imports no music.' }
-        @{ Key = '6'; Command = 'Sync'; Title = 'Prepare and import missing tracks'; Description = 'Run the live workflow: copy missing FLACs from SMB, convert to ALAC, submit the completed batch, wait once and verify imports. Only confirmed leftovers are cleaned. The first import must be approved with option 7.' }
-        @{ Key = '7'; Command = 'FirstImport'; Title = 'Approve and run the first live import'; Description = 'After reviewing a dry run and enabling Apple Music copying, explicitly approve an actual import. You must type IMPORT to proceed. Managed-copy behavior is validated from the resulting files. This does not press Sync in Apple Devices.' }
-        @{ Key = '8'; Command = 'Shortcut'; Title = 'Install the one-click desktop shortcut'; Description = 'Create or secure configuration and install a shortcut that directly runs Sync with visible progress and a final pause. Requires a standalone PowerShell 7 installation. The shortcut keeps the first-import approval safeguard.' }
-        @{ Key = '9'; Command = 'ConfigPath'; Title = 'Choose a different configuration file'; Description = 'Enter another configuration-script path for this menu session. The script is not loaded until you choose an action. Use option 1 to create or secure it. Only choose a trusted script because configuration is executable PowerShell.' }
-        @{ Key = 'H'; Command = 'Help'; Title = 'Read the workflow guide and command examples'; Description = 'Explain the recommended setup order, configuration, reports, recovery and manual iPod sync. Show equivalent commands for running actions directly.' }
-        @{ Key = '0'; Command = 'Exit'; Title = 'Exit'; Description = 'Close the menu without starting any further action.' }
+        @{ Key = '1'; Command = 'Setup'; Group = 'SETUP'; Title = 'Create config'; Description = 'Create examples or secure existing settings.' }
+        @{ Key = '2'; Command = 'EditConfig'; Group = 'SETUP'; Title = 'Edit config'; Description = 'Change settings in Notepad.' }
+        @{ Key = '3'; Command = 'DryRun'; Group = 'PREPARE & SYNC'; Title = 'Dry run'; Description = 'Preview missing tracks; no imports.' }
+        @{ Key = '4'; Command = 'Reconcile'; Group = 'PREPARE & SYNC'; Title = 'Match existing music'; Description = 'Save matches to prevent duplicates.' }
+        @{ Key = '5'; Command = 'Review'; Group = 'PREPARE & SYNC'; Title = 'Review matches'; Description = 'Resolve uncertain matches in the terminal.' }
+        @{ Key = '6'; Command = 'Sync'; Group = 'PREPARE & SYNC'; Title = 'Sync'; Description = 'Copy, convert and import missing tracks.' }
+        @{ Key = '7'; Command = 'FirstImport'; Group = 'PREPARE & SYNC'; Title = 'First live import'; Description = 'Approve real imports by typing IMPORT.' }
+        @{ Key = '8'; Command = 'Shortcut'; Group = 'TOOLS'; Title = 'Desktop shortcut'; Description = 'Install a one-click Sync launcher.' }
+        @{ Key = '9'; Command = 'ConfigPath'; Group = 'TOOLS'; Title = 'Choose config file'; Description = 'Use another trusted config this session.' }
+        @{ Key = 'H'; Command = 'Help'; Group = 'TOOLS'; Title = 'Help & guide'; Description = 'Detailed instructions and command examples.' }
+        @{ Key = '0'; Command = 'Exit'; Group = 'TOOLS'; Title = 'Exit'; Description = 'Close Music-Sync.' }
     )
 }
 
@@ -88,14 +88,27 @@ function Show-MusicSyncMenu {
     )
     $options = Get-MusicSyncMenuOptions
     while ($true) {
-        Write-Host "`nMusic-Sync - Navidrome to Apple Music" -ForegroundColor Cyan
-        Write-Host "Configuration: $ConfigPath"
-        Write-Host 'Recommended order: 1 -> 2 -> 3 -> 4 -> 5 (if needed) -> 7. Then use 6.'
+        Write-Host ''
+        Write-Host '  █▀▄▀█ █ █ █▀ █ █▀▀   █▀ █▄█ █▄ █ █▀▀' -ForegroundColor Cyan
+        Write-Host '  █ ▀ █ █▄█ ▄█ █ █▄▄   ▄█  █  █ ▀█ █▄▄' -ForegroundColor Cyan
+        Write-Host ''
+        Write-Host '  Navidrome  ->  Apple Music  ->  iPod' -ForegroundColor White
+        Write-Host '  Prepare your music here. Sync the iPod in Apple Devices.' -ForegroundColor DarkGray
+        Write-Host ''
+        Write-Host '  First time? Create config, edit it, then try a dry run.' -ForegroundColor Yellow
+        $group = ''
         foreach ($option in $options) {
-            Write-Host "`n[$($option.Key)] $($option.Title)" -ForegroundColor Cyan
-            Write-Host "    $($option.Description)"
+            if ($option.Group -ne $group) {
+                $group = $option.Group
+                Write-Host "`n  $group" -ForegroundColor DarkGray
+            }
+            Write-Host ('  [{0}] {1,-22}' -f $option.Key, $option.Title) -ForegroundColor Cyan -NoNewline
+            Write-Host $option.Description
         }
-        $choice = Read-MusicSyncInput "`nChoose an option (0 to exit)"
+        Write-Host ''
+        Write-Host '  Configuration' -ForegroundColor DarkGray
+        Write-Host "  $ConfigPath" -ForegroundColor DarkGray
+        $choice = Read-MusicSyncInput "`n  Choose an option (0 to exit)"
         # End-of-input must not spin forever when stdin has been closed.
         if ($null -eq $choice) { return }
         $selected = @($options | Where-Object { $_.Key -ieq $choice.Trim() })
