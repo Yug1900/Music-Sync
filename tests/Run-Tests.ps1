@@ -79,6 +79,22 @@ try {
     $track.title = ''
     Assert ((Get-MatchResult $track @($media) $c).Kind -eq 'Review') 'Missing metadata blocks import'
     Assert ((Get-NormalizedTag "e$([char]0x301)" $c) -ceq (Get-NormalizedTag 'é' $c)) 'Unicode canonical equivalence'
+    $track = New-Track; $track.artist='Artist; Guest'; $track.track=16; $track.path='16 - Song.flac'
+    $media=@{Path='C:\1-16 Song.m4a';Duration=0.3;Tags=@{artist='Artist, Guest';album='Album';title='Song';track='16/20';disc='1'}}
+    Assert ((Get-MatchResult $track @($media) $c).Kind -eq 'Unique') 'Ordered multi-artist separator differences and disc-track filenames do not create duplicates'
+    $track.path='2-16 Song.flac'
+    Assert ((Get-MatchResult $track @($media) $c).Kind -eq 'Missing') 'Conflicting explicit disc prefixes remain rejected'
+    $track.path='16 - Song.flac';$media.Tags.album='Album (Anniversary Edition)'
+    Assert ((Get-MatchResult $track @($media) $c).Kind -eq 'Review') 'Edition differences with matching title/duration require review instead of a new import'
+    $media.Duration=0.01;$track.duration=190
+    Assert ((Get-MatchResult $track @($media) $c).Kind -eq 'Missing') 'Truncated or different-duration recordings are never accepted by relaxed review matching'
+    $track.duration=0.3;$media.Duration=0.3
+    $reviewState=New-SyncState $c;$reviewRecord=New-TrackRecord $track 'iPod';$reviewRecord.Candidates=@($media.Path);Set-TrackStage $reviewRecord 'Review';$reviewState.Tracks.one=$reviewRecord
+    $reviewModule=Get-Module MusicSync
+    & $reviewModule {function script:Read-Host($Prompt){'1'}}
+    try {Invoke-MatchReview $reviewState @($media) $c 6>&1 | Out-Null}
+    finally {& $reviewModule {Remove-Item Function:Read-Host}}
+    Assert ($reviewRecord.Stage -eq 'Confirmed' -and $reviewRecord.MatchEvidence.Method -eq 'ExplicitTerminalReview') 'Edition/alias candidates require and preserve explicit user review decisions'
 
     Write-Host 'Copy integrity and real FFmpeg conversions'
     $c = New-Fixture 'audio'; $source = Join-Path $c.Source.Root '01 Song.flac'

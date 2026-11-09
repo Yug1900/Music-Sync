@@ -211,41 +211,51 @@ function Get-TrackTags([hashtable] $Track) {
        track = [string]$Track.track; disc = [string]$Track.discNumber }
 }
 
+function Get-NormalizedArtist([string] $Value, [hashtable] $Config) {
+    # Navidrome and MP4 commonly render the same ordered artist list differently.
+    Get-NormalizedTag ([regex]::Replace($Value, '\s*[,;]\s*', ', ')) $Config
+}
+
+function Test-MatchNumberEvidence([hashtable] $Track, [hashtable] $Candidate) {
+    $tags = Get-TrackTags $Track
+    foreach ($key in @('track','disc')) {
+        if ($tags[$key] -and $Candidate.Tags.ContainsKey($key) -and $Candidate.Tags[$key]) {
+            $left = ($tags[$key] -split '/')[0]; $right = ($Candidate.Tags[$key] -split '/')[0]
+            if ($left -match '^\d+$' -and $right -match '^\d+$' -and [int]$left -ne [int]$right) { return $false }
+        }
+    }
+    $pattern = '^(?:(?<disc>\d{1,3})-)?(?<track>\d{1,3})[ ._-]+'
+    $source = [regex]::Match([IO.Path]::GetFileNameWithoutExtension([string]$Track.path), $pattern)
+    $target = [regex]::Match([IO.Path]::GetFileNameWithoutExtension($Candidate.Path), $pattern)
+    if ($source.Success -and $target.Success) {
+        if ([int]$source.Groups['track'].Value -ne [int]$target.Groups['track'].Value) { return $false }
+        if ($source.Groups['disc'].Success -and $target.Groups['disc'].Success -and
+            [int]$source.Groups['disc'].Value -ne [int]$target.Groups['disc'].Value) { return $false }
+    }
+    $true
+}
+
 function Get-MatchResult([hashtable] $Track, [object[]] $Index, [hashtable] $Config) {
     $tags = Get-TrackTags $Track
     foreach ($key in @('artist','album','title')) {
         if ([string]::IsNullOrWhiteSpace($tags[$key])) { return @{ Kind = 'Review'; Candidates = @(); Reason = "Missing $key metadata" } }
     }
     if ([double]$Track.duration -le 0) { return @{ Kind = 'Review'; Candidates = @(); Reason = 'Missing duration' } }
-    $plausible = @($Index | Where-Object {
+    $near = @($Index | Where-Object {
         $candidate = $_
         $ok = [Math]::Abs([double]$candidate.Duration - [double]$Track.duration) -le $Config.Matching.DurationToleranceSeconds
-        foreach ($key in @('artist','album','title')) {
-            if (-not $candidate.Tags.ContainsKey($key) -or
-                (Get-NormalizedTag $tags[$key] $Config) -cne (Get-NormalizedTag $candidate.Tags[$key] $Config)) { $ok = $false }
-        }
-        foreach ($key in @('track','disc')) {
-            if ($tags[$key] -and $candidate.Tags.ContainsKey($key) -and $candidate.Tags[$key]) {
-                $left = ($tags[$key] -split '/')[0]; $right = ($candidate.Tags[$key] -split '/')[0]
-                if ($left -match '^\d+$' -and $right -match '^\d+$' -and [int]$left -ne [int]$right) { $ok = $false }
-            }
-        }
-        $ok
+        $ok -and $candidate.Tags.ContainsKey('title') -and
+            (Get-NormalizedTag $tags.title $Config) -ceq (Get-NormalizedTag $candidate.Tags.title $Config) -and
+            (Test-MatchNumberEvidence $Track $candidate)
     })
-    # Apple renames filenames; titles encoded in filenames are supporting evidence only.
-    # A numeric track prefix is usable when present on both sides.
-    $sourceName = [IO.Path]::GetFileNameWithoutExtension([string]$Track.path)
-    $prefixMatch = [regex]::Match($sourceName, '^(\d{1,3})[ ._-]+')
-    if ($prefixMatch.Success) {
-        $number = [int]$prefixMatch.Groups[1].Value
-        $plausible = @($plausible | Where-Object {
-            $name = [IO.Path]::GetFileNameWithoutExtension($_.Path)
-            $candidatePrefix = [regex]::Match($name, '^(\d{1,3})[ ._-]+')
-            -not $candidatePrefix.Success -or [int]$candidatePrefix.Groups[1].Value -eq $number
-        })
-    }
+    $plausible = @($near | Where-Object {
+        $_.Tags.ContainsKey('artist') -and $_.Tags.ContainsKey('album') -and
+            (Get-NormalizedArtist $tags.artist $Config) -ceq (Get-NormalizedArtist $_.Tags.artist $Config) -and
+            (Get-NormalizedTag $tags.album $Config) -ceq (Get-NormalizedTag $_.Tags.album $Config)
+    })
     if ($plausible.Count -eq 1) { return @{ Kind = 'Unique'; Candidates = $plausible; Reason = '' } }
     if ($plausible.Count -gt 1) { return @{ Kind = 'Ambiguous'; Candidates = $plausible; Reason = 'Multiple plausible managed-media matches' } }
+    if ($near.Count) { return @{Kind='Review';Candidates=$near;Reason='Title, duration and numbering agree, but artist or album differs. Review before importing.'} }
     @{ Kind = 'Missing'; Candidates = @(); Reason = 'No managed-media match' }
 }
 
@@ -674,7 +684,11 @@ function Invoke-MatchReview([hashtable] $State, [object[]] $Index, [hashtable] $
         if ($OnlyCandidates -and -not $record.Candidates.Count) { continue }
         Write-Host "`n$($record.Track.artist) / $($record.Track.album) / $($record.Track.title)"
         Write-Host $record.Reason
-        for ($i = 0; $i -lt $record.Candidates.Count; $i++) { Write-Host "[$($i + 1)] $($record.Candidates[$i])" }
+        for ($i = 0; $i -lt $record.Candidates.Count; $i++) {
+            Write-Host "[$($i + 1)] $($record.Candidates[$i])"
+            $details = @($Index | Where-Object Path -eq $record.Candidates[$i])
+            if ($details.Count) { Write-Host "    Artist: $($details[0].Tags['artist']); album: $($details[0].Tags['album']); duration: $($details[0].Duration)s" }
+        }
         Write-Host '[S] Leave unresolved'
         # Explicitly accepting a reviewed candidate still requires a live metadata/duration match.
         $choice = Read-Host 'Candidate number, or S'
@@ -682,7 +696,7 @@ function Invoke-MatchReview([hashtable] $State, [object[]] $Index, [hashtable] $
         if ([int]::TryParse($choice, [ref]$number) -and $number -ge 1 -and $number -le $record.Candidates.Count) {
             $candidate = @($Index | Where-Object Path -eq $record.Candidates[$number - 1])
             $match = Get-MatchResult $record.Track $candidate $Config
-            if ($match.Kind -ne 'Unique') { Write-Host 'Candidate no longer matches; left unresolved.'; continue }
+            if ($match.Kind -notin @('Unique','Review') -or $match.Candidates.Count -ne 1) { Write-Host 'Candidate no longer matches; left unresolved.'; continue }
             Confirm-Track $record $candidate[0] 'ExplicitTerminalReview'
             if ($record.SubmittedUtc -or $record.Import) { $State.CopyBehaviorValidated = $true }
             Save-SyncState $State $Config.Paths.StateFile
@@ -970,7 +984,9 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
                 } catch { Set-TrackStage $record 'Failed' $_.Exception.Message; [void]$previewFailures.Add($id) }
             }
             if ($Command -eq 'DryRun') { return }
-            Write-Host "Preview: $($ids.Count) unique playlist tracks; $($counts.Reconciled) existing matches; $($previewFailures.Count) source issues."
+            $existingInSnapshot = @($ids | Where-Object { $state.Tracks[$_].Stage -eq 'Confirmed' }).Count
+            $reviewInSnapshot = @($ids | Where-Object { $state.Tracks[$_].Stage -in @('Review','Ambiguous','Unresolved') }).Count
+            Write-Host "Preview: $($ids.Count) unique tracks; $existingInSnapshot already in Apple Music; $reviewInSnapshot need review; $($previewFailures.Count) source issues."
             if (-not $state.CopyBehaviorValidated) {
                 $previewCounts = $counts.Clone()
                 $previewCounts.Selected = @($ids | Where-Object { -not $previewFailures.Contains($_) -and $state.Tracks[$_].Stage -notin @('Confirmed','Ambiguous','Review','Unresolved') }).Count

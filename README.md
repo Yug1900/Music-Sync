@@ -89,6 +89,8 @@ The configured source, managed media, workspace, reports, and state directories 
 
 Track matching uses artist, album and title; Unicode NFC; trimmed/collapsed whitespace; case-insensitive tags; and a configurable two-second duration tolerance. Conflicting numeric filename prefixes, track numbers, or disc numbers reject a candidate. Apple-renamed text filenames are supporting evidence, not an exact-name requirement. Missing identifying metadata or multiple plausible candidates require review. Managed media containing unreadable audio files or reparse points blocks reconciliation/import until inspected; an incomplete index cannot prove a track is missing.
 
+Ordered artist lists rendered with semicolons by Navidrome and commas by MP4 are normalized consistently. Filename numbering understands both `16 - Song` and `1-16 Song` (disc 1, track 16). When title, duration and numbering agree but artist or album differs, the track is blocked for terminal review instead of automatically imported. Review shows the candidate's artist, album, duration and path; choose it only if it is the same recording. A same-title cover or truncated file outside the duration tolerance is not a match.
+
 Only tracks in the current playlist are eligible for new work. Existing pending submissions are checked even if they have left the playlist. Repeated playlist entries are processed once per Navidrome ID.
 
 ## First live import and one-click operation
