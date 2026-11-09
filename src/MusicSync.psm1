@@ -632,6 +632,20 @@ function Remove-OwnedArtifacts([hashtable] $Record, [hashtable] $State, [hashtab
 function Update-Reconciliation([hashtable] $State, [hashtable] $Snapshot, [object[]] $Index, [hashtable] $Counts, [hashtable] $Config) {
     foreach ($track in $Snapshot.Entries) {
         if (-not $State.Tracks.ContainsKey([string]$track.id)) { $State.Tracks[[string]$track.id] = New-TrackRecord $track $Snapshot.Name }
+        else {
+            $existing = $State.Tracks[[string]$track.id]
+            # A server/client path-setting change must reach tracks that have not
+            # produced reusable artifacts. Preserve evidence for every handoff.
+            if ($existing.Stage -ne 'Confirmed' -and -not $existing.Import -and -not $existing.SubmittedUtc -and
+                -not $existing.CopyHash -and -not $existing.OutputHash) {
+                if ($existing.Track.path -cne $track.path) {
+                    Write-SyncDiagnostic "[refresh $($track.id)] Adopting updated API path before any completed copy/import" $Config
+                    $existing.Source = ''
+                    if ($existing.Stage -eq 'Failed') { Set-TrackStage $existing 'Eligible' }
+                }
+                $existing.Track = $track
+            }
+        }
     }
     # Include historical pending submissions even when they have left this playlist.
     foreach ($record in $State.Tracks.Values) {
@@ -894,6 +908,9 @@ function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Con
                 if ($example.ApiPath -and -not $example.ApiPath.StartsWith('/') -and -not $example.ApiPath.Contains(':')) {
                     $console.Add('That example path is relative. If Source.Root is its library root, use "ApiPathPrefix": "".')
                 }
+            }
+            if (@($report.Tracks | Where-Object { $_.Reason -in @('Source file is unavailable.','API path must map to a relative path below Source.Root.') }).Count) {
+                $console.Add('If API paths differ from File Explorer, enable Report real path for the Music-Sync player in Navidrome, then map its real server path prefix to Source.Root.')
             }
             $console.Add($report.Capacity); $console.Add($report.NextAction)
             Write-Host (Protect-ReportText ($console -join [Environment]::NewLine) $Config)

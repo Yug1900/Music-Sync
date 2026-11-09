@@ -111,6 +111,23 @@ try {
     Assert (-not $bad.Success -and -not (Test-Path -LiteralPath (Join-Path $c.Paths.Workspace 'bad.m4a'))) 'Bad input never becomes importable output'
 
     Write-Host 'Durable state, handoff interruption, and cleanup'
+    $refreshState = New-SyncState $c
+    $oldTrack = New-Track 'refresh' 'Artist/Album/01-01 - Song.flac'
+    $refreshRecord = New-TrackRecord $oldTrack 'iPod'; Set-TrackStage $refreshRecord 'Failed' 'Source file is unavailable.'
+    $refreshState.Tracks.refresh = $refreshRecord
+    $realTrack = New-Track 'refresh' '/music/Artist/Artist - Album/01 - Song.flac'
+    Update-Reconciliation $refreshState @{Name='iPod';Entries=@($realTrack)} @() (New-Counts) $c
+    Assert ($refreshRecord.Track.path -ceq $realTrack.path -and $refreshRecord.Stage -eq 'Eligible') 'Unprocessed failed tracks adopt fresh real paths without resetting the manifest'
+    $refreshRecord.CopyHash = 'completed-copy'
+    $otherTrack = New-Track 'refresh' '/different/path.flac'
+    Update-Reconciliation $refreshState @{Name='iPod';Entries=@($otherTrack)} @() (New-Counts) $c
+    Assert ($refreshRecord.Track.path -ceq $realTrack.path) 'Completed copy evidence pins its original snapshot metadata for recovery'
+    $refreshRecord.CopyHash = ''; $refreshRecord.Import = 'C:\pending.m4a'
+    Update-Reconciliation $refreshState @{Name='iPod';Entries=@($otherTrack)} @() (New-Counts) $c
+    Assert ($refreshRecord.Track.path -ceq $realTrack.path) 'Potentially submitted tracks preserve verification evidence'
+    $refreshRecord.Import = ''; Set-TrackStage $refreshRecord 'Confirmed'
+    Update-Reconciliation $refreshState @{Name='iPod';Entries=@($otherTrack)} @() (New-Counts) $c
+    Assert ($refreshRecord.Track.path -ceq $realTrack.path -and $refreshRecord.Stage -eq 'Confirmed') 'Confirmed entries remain append-only after API path changes'
     $state = New-SyncState $c; $track = New-Track
     $record = New-TrackRecord $track 'iPod'; $state.Tracks.one = $record
     Save-SyncState $state $c.Paths.StateFile

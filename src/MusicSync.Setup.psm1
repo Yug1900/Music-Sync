@@ -87,6 +87,10 @@ function Show-SetupInstruction([string] $Step) {
     This Windows share login is separate from the Navidrome sync account.
 '@
         Mapping = @'
+    In Navidrome's administration area, open Players and find the entry for
+    client Music-Sync and your dedicated sync user (it appears after an API run).
+    Enable Report real path for that player. Without it, Navidrome can return
+    tag-based display paths that do not match your actual files.
     Now describe how Navidrome paths relate to that Windows folder:
       Artist/Album/01.flac        -> leave the prefix empty
       /music/Artist/Album/01.flac -> enter /music/

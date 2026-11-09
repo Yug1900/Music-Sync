@@ -29,7 +29,11 @@ Open **File Explorer > This PC** and open your `M:` music drive. If it is not ma
 
 Open a known FLAC file to verify access. Copy the library folder's address into the root prompt, for example `M:\Music`. Select a folder containing your music, rather than a single file. The SMB login and Navidrome sync account are separate.
 
-The next prompt asks how Navidrome track paths relate to that root:
+Navidrome can return synthesized paths based on tags instead of actual filenames. In the Navidrome administration area, open **Players**, find the entry with client **Music-Sync** and your dedicated sync user, and enable **Report real path**. The entry is created after the first API run, so you may need to run a dry run once to register it. Navidrome 0.64.2 selects between actual and synthesized paths using this player setting. [Navidrome path implementation](https://raw.githubusercontent.com/navidrome/navidrome/v0.64.2/server/subsonic/helpers.go), [player editor](https://raw.githubusercontent.com/navidrome/navidrome/v0.64.2/ui/src/player/PlayerEdit.jsx).
+
+Then run `./Music-Sync.ps1 DryRun -Verbose` and inspect the actual returned path. Real paths may be absolute server/container paths, so configure the matching server-library prefix (for example `/music/`) while keeping the Windows source root at the corresponding SMB folder. Do not infer a filename rewrite from artist/album tags. The app refreshes unprocessed failed entries from the next snapshot; confirmed imports and completed recovery artifacts retain their evidence.
+
+The next prompt asks how those real paths relate to the Windows root:
 
 | Navidrome track path | Prefix to enter | With root `M:\Music`, resolves to |
 | --- | --- | --- |
