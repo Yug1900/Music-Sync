@@ -1,4 +1,5 @@
 # Copy with: ./Music-Sync.ps1 Setup
+# Or choose Start in ./Music-Sync.ps1 to create and fill required settings.
 # Edit the COPY in $env:LOCALAPPDATA/Music-Sync/Music-Sync.Config.ps1.
 # This is executable PowerShell: only load configuration you trust.
 # Do not put real credentials in this example or commit your local copy.

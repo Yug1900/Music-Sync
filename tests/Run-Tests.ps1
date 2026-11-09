@@ -148,7 +148,15 @@ try {
     $module = Get-Module MusicSync
     & $module {
         $script:FixtureWaits = 0
+        $script:FixtureSnapshotReads = 0
+        $script:FixtureApprovals = 0
+        $script:FixtureApprove = $false
+        function script:Request-FirstImportApproval {
+            $script:FixtureApprovals++
+            $script:FixtureApprove
+        }
         function script:Get-PlaylistSnapshot($Config) {
+            $script:FixtureSnapshotReads++
             @{ Name='iPod'; CapturedUtc=[DateTime]::UtcNow.ToString('o'); ServerVersion='fixture';ApiVersion='1.16.1'
                Entries=@(@{id='one';artist='Artist';album='Album';title='Song';duration=0.3;path='01 Song.flac';track=1;discNumber=1}) }
         }
@@ -166,7 +174,16 @@ try {
     Assert (-not (Test-Path -LiteralPath $c.Paths.StateFile)) 'DryRun does not create state'
     Assert (@(Get-ChildItem -LiteralPath $c.AppleMusic.ImportFolder -File).Count -eq 0) 'DryRun submits nothing'
     Assert-Throws { Invoke-MusicSync Sync $configPath } '*ApproveFirstImport*'
-    Invoke-MusicSync Sync $configPath -ApproveFirstImport
+    $reads = & $module { $script:FixtureSnapshotReads }
+    Invoke-MusicSync Start $configPath
+    Assert ((& $module { $script:FixtureSnapshotReads }) -eq ($reads + 1)) 'Guided Start takes exactly one playlist snapshot'
+    Assert ((& $module { $script:FixtureApprovals }) -eq 1) 'Guided Start requests first live approval'
+    Assert (@(Get-ChildItem -LiteralPath $c.AppleMusic.ImportFolder -File).Count -eq 0) 'Cancelled first approval imports nothing'
+    Assert (@(Get-ChildItem -LiteralPath $c.Paths.Workspace -Recurse -File).Count -eq 0) 'Cancellation copies no new audio'
+    & $module { $script:FixtureApprove = $true }
+    $reads = & $module { $script:FixtureSnapshotReads }
+    Invoke-MusicSync Start $configPath
+    Assert ((& $module { $script:FixtureSnapshotReads }) -eq ($reads + 1)) 'Preview, reconcile and import share one snapshot'
     $loaded = Read-SyncState $c.Paths.StateFile $c
     Assert ($loaded.Tracks.one.Stage -eq 'Confirmed') 'End-to-end import confirmation'
     Assert (@(Get-ChildItem -LiteralPath $c.AppleMusic.ImportFolder -File).Count -eq 0) 'Confirmed leftover removed'
@@ -174,7 +191,8 @@ try {
     $waits = & $module { $script:FixtureWaits }
     Assert ($waits -eq 1) 'One batch wait'
     $before = (Get-FileHash -LiteralPath (Join-Path $c.AppleMusic.MediaFolder '01 Song.m4a')).Hash
-    Invoke-MusicSync Sync $configPath
+    Invoke-MusicSync Start $configPath
+    Assert ((& $module { $script:FixtureApprovals }) -eq 2) 'Confirmed workflow does not request approval again'
     Assert ((& $module { $script:FixtureWaits }) -eq 1) 'Second run submits/waits zero times'
     Assert ((Get-FileHash -LiteralPath (Join-Path $c.AppleMusic.MediaFolder '01 Song.m4a')).Hash -ceq $before) 'Destination untouched'
     $allReports = Get-ChildItem -LiteralPath $c.Paths.Reports -File | Get-Content -Raw

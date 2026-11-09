@@ -442,7 +442,7 @@ function Assert-DiskSpace([object[]] $Records, [hashtable] $Config) {
     if ($drive.AvailableFreeSpace -lt $needed) { throw 'Insufficient workspace free space for conservative batch estimate plus reserve.' }
 }
 
-function Initialize-MusicSync([string] $ConfigPath, [string] $ScriptPath, [switch] $InstallShortcut) {
+function Initialize-MusicSync([string] $ConfigPath, [string] $ScriptPath, [switch] $InstallShortcut, [switch] $Quiet) {
     Assert-Runtime
     $ConfigPath = Get-FullPath $ConfigPath
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($ConfigPath))
@@ -450,12 +450,14 @@ function Initialize-MusicSync([string] $ConfigPath, [string] $ScriptPath, [switc
         Copy-Item -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($ScriptPath)) 'Music-Sync.Config.example.ps1') -Destination $ConfigPath
     }
     Set-PrivateAcl $ConfigPath
+    if (-not $Quiet) {
     Write-Host "Edit configuration: $ConfigPath"
     Write-Host 'Fill required values. Check Apple Music > Settings > Files, then set CopySettingConfirmed = $true.'
     Write-Host 'No connection, library or import settings have been changed.'
     try {
         Get-StartApps | Where-Object Name -match '^Apple Music$' | ForEach-Object { Write-Host ("LaunchTarget candidate: shell:AppsFolder\" + $_.AppID) }
     } catch { Write-Host 'LaunchTarget could not be discovered; configure the installed app launch target explicitly.' }
+    }
     if ($InstallShortcut) {
         $config = Read-Configuration $ConfigPath
         $pwsh = (Get-Process -Id $PID).Path
@@ -471,7 +473,7 @@ function Initialize-MusicSync([string] $ConfigPath, [string] $ScriptPath, [switc
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut($config.Paths.Shortcut)
         $shortcut.TargetPath = $pwsh
-        $shortcut.Arguments = '-NoProfile -File "' + $ScriptPath + '" Sync -ConfigPath "' + $ConfigPath + '" -Pause'
+        $shortcut.Arguments = '-NoProfile -File "' + $ScriptPath + '" Start -ConfigPath "' + $ConfigPath + '" -Pause'
         $shortcut.WorkingDirectory = [IO.Path]::GetDirectoryName($ScriptPath)
         $shortcut.Description = 'Prepare Navidrome playlist for Apple Music; sync iPod manually'
         $shortcut.Save()
@@ -520,9 +522,10 @@ function Update-Reconciliation([hashtable] $State, [hashtable] $Snapshot, [objec
     $State.LastSnapshot = $Snapshot; $State.Reconciled = $true
 }
 
-function Invoke-MatchReview([hashtable] $State, [object[]] $Index, [hashtable] $Config) {
+function Invoke-MatchReview([hashtable] $State, [object[]] $Index, [hashtable] $Config, [switch] $OnlyCandidates) {
     foreach ($record in $State.Tracks.Values) {
         if ($record.Stage -notin @('Ambiguous','Review','Unresolved')) { continue }
+        if ($OnlyCandidates -and -not $record.Candidates.Count) { continue }
         Write-Host "`n$($record.Track.artist) / $($record.Track.album) / $($record.Track.title)"
         Write-Host $record.Reason
         for ($i = 0; $i -lt $record.Candidates.Count; $i++) { Write-Host "[$($i + 1)] $($record.Candidates[$i])" }
@@ -681,7 +684,7 @@ function Protect-ReportText([string] $Text, [hashtable] $Config) {
     $Text
 }
 
-function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts, [string] $Fatal = '') {
+function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts, [string] $Fatal = '', [switch] $Quiet) {
     [void][IO.Directory]::CreateDirectory($Config.Paths.Reports)
     $pending = @($State.Tracks.Values | Where-Object Stage -ne 'Confirmed')
     $unresolvedFiles = @($State.Tracks.Values | Where-Object { $_.Import -and (Test-Path -LiteralPath $_.Import) })
@@ -692,7 +695,7 @@ function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Con
         Ambiguous = @($State.Tracks.Values | Where-Object Stage -eq 'Ambiguous').Count
         RetryOrReview = $pending.Count; ImportFilesRetained = $unresolvedFiles.Count
         Capacity = 'iPod capacity not checked. Verify capacity and selection in Apple Devices.'
-        NextAction = $(if ($Command -eq 'Sync' -and -not $Fatal -and $pending.Count -eq 0) { 'Preparation complete. Press Sync manually in Apple Devices.' } else { 'Resolve reported issues; inspect Apple Devices capacity/selection before manually syncing.' })
+        NextAction = $(if ($Command -in @('Sync','Start') -and -not $Fatal -and $pending.Count -eq 0) { 'Preparation complete. Press Sync manually in Apple Devices.' } else { 'Resolve reported issues; inspect Apple Devices capacity/selection before manually syncing.' })
         Tracks = @($pending | ForEach-Object { @{ Id = $_.Track.id; Artist = $_.Track.artist; Title = $_.Track.title; Stage = $_.Stage; Reason = $_.Reason; Import = $_.Import; Candidates = $_.Candidates } })
     }
     $name = 'MusicSync-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
@@ -708,13 +711,23 @@ function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Con
     $text.Add($report.Capacity); $text.Add($report.NextAction)
     $output = Protect-ReportText ($text -join [Environment]::NewLine) $Config
     Set-Content -LiteralPath (Join-Path $Config.Paths.Reports ($name + '.txt')) -Value $output -Encoding utf8
-    Write-Host $output
+    if (-not $Quiet) { Write-Host $output }
     Write-Host "Report: $(Join-Path $Config.Paths.Reports ($name + '.txt'))"
     # Only our named report files expire. Never touch journal or recovery files.
     Get-ChildItem -LiteralPath $Config.Paths.Reports -File | Where-Object {
         $_.Name -match '^MusicSync-\d{8}T\d{9}-[a-f0-9]{8}\.(txt|json)$' -and
         $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddDays(-$Config.Processing.ReportRetentionDays)
     } | Remove-Item -Force
+}
+
+function Request-FirstImportApproval {
+    Write-Host 'The preview is complete. This next step submits real music to Apple Music.' -ForegroundColor Yellow
+    $prompt = 'Type IMPORT to approve the first live import, or Enter to stop'
+    if ([Console]::IsInputRedirected) {
+        Write-Host ($prompt + ': ') -NoNewline
+        $answer = [Console]::ReadLine()
+    } else { $answer = Read-Host $prompt }
+    $answer -ceq 'IMPORT'
 }
 
 function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $ApproveFirstImport) {
@@ -728,6 +741,7 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
     try {
         if ($Command -ne 'DryRun') { $lock = Enter-SyncLock $config.Paths.StateFile }
         $state = Read-SyncState $config.Paths.StateFile $config
+        if ($Command -eq 'Start') { Write-Host "`n  [2/5] Playlist, matching and preview" -ForegroundColor Cyan }
         $snapshot = Get-PlaylistSnapshot $config
         Write-Host "Snapshot: $($snapshot.Entries.Count) entries; server $($snapshot.ServerVersion), API $($snapshot.ApiVersion)"
         Write-Host 'Inspecting managed media (read-only)...'
@@ -737,7 +751,8 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         $ids = @($snapshot.Entries | ForEach-Object { [string]$_.id } | Select-Object -Unique)
         $counts.AlreadyConfirmed = @($ids | Where-Object { $state.Tracks.ContainsKey($_) -and $state.Tracks[$_].Stage -eq 'Confirmed' }).Count
         Update-Reconciliation $state $snapshot $index.Items $counts $config
-        if ($Command -eq 'DryRun') {
+        $previewFailures = [Collections.Generic.HashSet[string]]::new()
+        if ($Command -in @('DryRun','Start')) {
             foreach ($id in $ids) {
                 $record = $state.Tracks[$id]
                 if ($record.Stage -in @('Confirmed','Ambiguous','Review','Unresolved')) { continue }
@@ -746,12 +761,24 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
                     if (-not (Test-Path -LiteralPath $record.Source -PathType Leaf)) { throw 'Source file is unavailable.' }
                     $info = Get-MediaInfo $record.Source $config
                     [void](Get-TranscodeArguments $info $record.Source 'preview.m4a')
-                    $counts.Selected++
-                } catch { Set-TrackStage $record 'Failed' $_.Exception.Message }
+                    if ($Command -eq 'DryRun') { $counts.Selected++ }
+                } catch { Set-TrackStage $record 'Failed' $_.Exception.Message; [void]$previewFailures.Add($id) }
             }
-            return
+            if ($Command -eq 'DryRun') { return }
+            Write-Host "Preview: $($ids.Count) unique playlist tracks; $($counts.Reconciled) existing matches; $($previewFailures.Count) source issues."
+            if (-not $state.CopyBehaviorValidated) {
+                $previewCounts = $counts.Clone()
+                $previewCounts.Selected = @($ids | Where-Object { -not $previewFailures.Contains($_) -and $state.Tracks[$_].Stage -notin @('Confirmed','Ambiguous','Review','Unresolved') }).Count
+                Write-RunReport 'DryRun' $state $config $previewCounts -Quiet
+            }
         }
         Save-SyncState $state $config.Paths.StateFile
+        if ($Command -eq 'Start') {
+            Write-Host "`n  [3/5] Review uncertain matches" -ForegroundColor Cyan
+            if (@($state.Tracks.Values | Where-Object { $_.Stage -in @('Ambiguous','Review','Unresolved') -and $_.Candidates.Count }).Count) {
+                Invoke-MatchReview $state $index.Items $config -OnlyCandidates
+            } else { Write-Host 'No candidate decisions needed. Continuing automatically.' }
+        }
         if ($Command -eq 'Review') { Invoke-MatchReview $state $index.Items $config; return }
         if ($Command -eq 'Reconcile') { return }
         # Recover confirmed cleanup even when there is no new work.
@@ -759,6 +786,7 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         $records = [Collections.Generic.List[object]]::new()
         foreach ($id in $ids) {
             $record = $state.Tracks[$id]
+            if ($previewFailures.Contains($id)) { continue }
             if ($record.Stage -in @('Confirmed','Ambiguous','Review','Unresolved') -or $record.Import -or $record.SubmittedUtc) { continue }
             try {
                 $record.Source = Resolve-SourcePath $record.Track.path $config
@@ -769,7 +797,12 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         Save-SyncState $state $config.Paths.StateFile
         if (-not $records.Count) { Write-Host 'No safely eligible missing tracks.'; $counts.Cleanup = Remove-EmptyWorkDirectories $config; return }
         if (-not $config.AppleMusic.CopySettingConfirmed) { throw 'Verify Apple Music copy-to-media setting, then set CopySettingConfirmed = $true.' }
-        if (-not $state.CopyBehaviorValidated -and -not $ApproveFirstImport) { throw 'First live import requires -ApproveFirstImport after guided setup and a reviewed DryRun.' }
+        if (-not $state.CopyBehaviorValidated -and -not $ApproveFirstImport) {
+            if ($Command -eq 'Start') {
+                if (-not (Request-FirstImportApproval)) { $counts.Warnings += 'First live import cancelled; no new audio copied or submitted.'; return }
+            } else { throw 'First live import requires -ApproveFirstImport after guided setup and a reviewed DryRun.' }
+        }
+        if ($Command -eq 'Start') { Write-Host "`n  [4/5] Copy, convert and submit" -ForegroundColor Cyan }
         Test-DirectoryWrite $config.Paths.Workspace; Test-DirectoryWrite $config.Paths.Reports
         Assert-DiskSpace $records.ToArray() $config
         Invoke-Processing $records.ToArray() $state $config $counts
@@ -778,6 +811,7 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
             Start-AppleMusic $config
             Submit-ImportBatch $records.ToArray() $state $config $counts
             if ($counts.Submitted -gt 0) {
+                if ($Command -eq 'Start') { Write-Host "`n  [5/5] Verify imports and finish" -ForegroundColor Cyan }
                 Wait-ImportBatch $config.AppleMusic.WaitSeconds
                 $after = Get-ManagedIndex $config
                 if (-not $after.Complete) { $counts.Warnings += $after.Warnings; throw 'Post-import media scan is incomplete; artifacts retained.' }

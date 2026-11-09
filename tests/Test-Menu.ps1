@@ -7,7 +7,7 @@ function Assert($Condition, [string] $Message) {
     if (-not $Condition) { throw "ASSERTION FAILED: $Message" }
     $script:Assertions++
 }
-function Invoke-MenuFixture([object[]] $Answers, [switch] $FailFirst) {
+function Invoke-MenuFixture([object[]] $Answers, [switch] $FailFirst, [switch] $ConfigExists) {
     $module = Get-Module MusicSync.Menu
     & $module {
         param($answers)
@@ -19,32 +19,37 @@ function Invoke-MenuFixture([object[]] $Answers, [switch] $FailFirst) {
         }
     } $Answers
     $calls = [Collections.Generic.List[object]]::new()
+    $configPath = $(if ($ConfigExists) { Join-Path $PSScriptRoot '../Music-Sync.Config.example.ps1' } else { 'C:\fixture\missing-config.ps1' })
     $action = {
         param($request)
         $calls.Add($request.Clone())
         if ($FailFirst -and $calls.Count -eq 1) { throw 'Fixture action failed' }
     }.GetNewClosure()
-    $transcript = Show-MusicSyncMenu -ConfigPath 'C:\fixture\config.ps1' -ExecuteAction $action 6>&1 | Out-String
+    $transcript = Show-MusicSyncMenu -ConfigPath $configPath -ExecuteAction $action 6>&1 | Out-String
     @{ Calls = $calls; Transcript = $transcript }
 }
 try {
     $result = Invoke-MenuFixture @('0')
     Assert ($result.Calls.Count -eq 0) 'Opening/exiting menu performs no actions'
-    Assert ($result.Transcript -match 'Preview missing tracks' -and $result.Transcript -match 'Copy, convert' -and $result.Transcript -match 'configuration') 'Descriptions appear before selection'
+    Assert ($result.Transcript -match 'Start' -and $result.Transcript -match 'Create config' -and $result.Transcript -notmatch '\[2\]') 'Missing config offers create and Start but not edit'
+    $result = Invoke-MenuFixture @('0') -ConfigExists
+    Assert ($result.Transcript -match 'Edit config' -and $result.Transcript -notmatch '\[1\]|\[3\]') 'Existing config hides create and keeps advanced steps collapsed'
     $result = Invoke-MenuFixture @('invalid','H','0')
     Assert ($result.Calls.Count -eq 0) 'Help and invalid choices perform no workflow actions'
     Assert ($result.Transcript -match 'MUSIC-SYNC GUIDE' -and $result.Transcript -match 'Choose one of') 'Help and invalid choice feedback'
-    $result = Invoke-MenuFixture @('1','2','3','4','5','6','8','0')
-    Assert (($result.Calls.Command -join ',') -eq 'Setup,EditConfig,DryRun,Reconcile,Review,Sync,Setup') 'All operations dispatch correctly'
+    $result = Invoke-MenuFixture @('1','S','0')
+    Assert (($result.Calls.Command -join ',') -eq 'Configure,Start') 'Create uses guided config and Start is one workflow action'
+    $result = Invoke-MenuFixture @('S','2','A','3','4','5','6','8','0') -ConfigExists
+    Assert (($result.Calls.Command -join ',') -eq 'Start,EditConfig,DryRun,Reconcile,Review,Sync,Setup') 'Advanced operations dispatch correctly'
     Assert ($result.Calls[6].InstallShortcut -and -not $result.Calls[0].InstallShortcut) 'Shortcut flag is scoped to shortcut choice'
     Assert (@($result.Calls | Where-Object ApproveFirstImport).Count -eq 0) 'Normal Sync never approves first import'
-    $result = Invoke-MenuFixture @('7','','7','import','7','IMPORT','0')
+    $result = Invoke-MenuFixture @('A','7','','7','import','7','IMPORT','0') -ConfigExists
     Assert ($result.Calls.Count -eq 1 -and $result.Calls[0].Command -eq 'Sync' -and $result.Calls[0].ApproveFirstImport) 'Only exact explicit IMPORT approves a live import'
-    $result = Invoke-MenuFixture @('9','C:\alternate\config.ps1','3','0')
+    $result = Invoke-MenuFixture @('9','C:\alternate\config.ps1','S','0')
     Assert ($result.Calls[0].ConfigPath -eq 'C:\alternate\config.ps1') 'Changed config path used by subsequent action'
-    $result = Invoke-MenuFixture @('9','','3','0')
-    Assert ($result.Calls[0].ConfigPath -eq 'C:\fixture\config.ps1') 'Blank config path preserves current setting'
-    $result = Invoke-MenuFixture @('3','4','0') -FailFirst
+    $result = Invoke-MenuFixture @('9','','S','0')
+    Assert ($result.Calls[0].ConfigPath -eq 'C:\fixture\missing-config.ps1') 'Blank config path preserves current setting'
+    $result = Invoke-MenuFixture @('S','S','0') -FailFirst
     Assert ($result.Calls.Count -eq 2 -and $result.Transcript -match 'Fixture action failed') 'Action error returns to menu for another choice'
     $result = Invoke-MenuFixture @()
     Assert ($result.Calls.Count -eq 0) 'End of input exits without a busy loop'
@@ -74,11 +79,12 @@ try {
         try {
             [void]$process.Start()
             $stdout = $process.StandardOutput.ReadToEndAsync(); $stderr = $process.StandardError.ReadToEndAsync()
-            $process.StandardInput.WriteLine('1'); $process.StandardInput.WriteLine('0'); $process.StandardInput.Close()
+            # Close during guided setup: template is created, no secrets or live actions supplied.
+            $process.StandardInput.WriteLine('S'); $process.StandardInput.Close()
             if (-not $process.WaitForExit(20000)) { $process.Kill($true); throw 'Menu setup smoke test timed out.' }
             $output = $stdout.GetAwaiter().GetResult(); $errors = $stderr.GetAwaiter().GetResult()
             Assert ($process.ExitCode -eq 0 -and (Test-Path -LiteralPath $testConfig)) "Menu dispatch uses the real setup script path: $output $errors"
-            Assert ($output -notmatch 'Action stopped:') 'Setup completes and returns to menu'
+            Assert ($output -match 'Setup cancelled' -and $output -match 'Edit config' -and $output -notmatch '\[1\] Create config[\s\S]*\[1\] Create config') 'Cancelled wizard returns to a refreshed menu with the newly created config'
         } finally { $process.Dispose() }
     } finally {
         $allowedRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../.test-work')).TrimEnd('\') + '\'

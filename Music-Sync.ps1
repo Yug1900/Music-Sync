@@ -6,12 +6,13 @@ Interactively prepare a Navidrome playlist for Apple Music and manual iPod sync.
 .DESCRIPTION
 With no command, open a terminal menu explaining every available action.
 Use Help for the workflow guide, or specify a command to run it directly.
+Start creates/completes configuration and advances through matching, review and import.
 .PARAMETER Command
-Menu (default), Help, Setup, DryRun, Reconcile, Review or Sync.
+Menu (default), Start (guided workflow), Help, Setup, DryRun, Reconcile, Review or Sync.
 .PARAMETER ConfigPath
 Trusted, account-restricted PowerShell configuration script. Editable with examples.
 .PARAMETER ApproveFirstImport
-Explicitly approve the first live import. Use with the Sync command only.
+Explicitly approve the first live import. Use with Sync or Start.
 .PARAMETER InstallShortcut
 Install the desktop shortcut. Use with the Setup command only.
 .PARAMETER Pause
@@ -29,7 +30,7 @@ Preview processing without submitting audio or changing the manifest.
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('Menu', 'Help', 'Setup', 'Reconcile', 'DryRun', 'Sync', 'Review')]
+    [ValidateSet('Menu', 'Start', 'Help', 'Setup', 'Reconcile', 'DryRun', 'Sync', 'Review')]
     [string] $Command = 'Menu',
     [string] $ConfigPath = (Join-Path $env:LOCALAPPDATA 'Music-Sync/Music-Sync.Config.ps1'),
     [switch] $ApproveFirstImport,
@@ -41,13 +42,14 @@ if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion.Major -lt
 }
 $ErrorActionPreference = 'Stop'
 try {
-    if ($ApproveFirstImport -and $Command -ne 'Sync') { throw 'Use -ApproveFirstImport with the explicit Sync command, or approve it inside the menu.' }
+    if ($ApproveFirstImport -and $Command -notin @('Sync','Start')) { throw 'Use -ApproveFirstImport with Sync or Start, or approve it inside the workflow.' }
     if ($InstallShortcut -and $Command -ne 'Setup') { throw 'Use -InstallShortcut with the explicit Setup command, or choose it inside the menu.' }
     Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Menu.psm1') -Force
     if ($Command -eq 'Help') {
         Show-MusicSyncHelp
     } else {
         Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.psm1') -Force
+        Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.Setup.psm1') -Force
         $entryScriptPath = $PSCommandPath
         $execute = {
             param($Request)
@@ -57,6 +59,11 @@ try {
                 Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $Request.ConfigPath + '"') -Wait
             } elseif ($Request.Command -eq 'Setup') {
                 Initialize-MusicSync -ConfigPath $Request.ConfigPath -ScriptPath $entryScriptPath -InstallShortcut:$Request.InstallShortcut
+            } elseif ($Request.Command -in @('Start','Configure')) {
+                $ready = Initialize-GuidedConfiguration -ConfigPath $Request.ConfigPath -ScriptPath $entryScriptPath
+                if ($ready -and $Request.Command -eq 'Start') {
+                    Invoke-MusicSync -Command Start -ConfigPath $Request.ConfigPath -ApproveFirstImport:$Request.ApproveFirstImport
+                }
             } else {
                 Invoke-MusicSync -Command $Request.Command -ConfigPath $Request.ConfigPath -ApproveFirstImport:$Request.ApproveFirstImport
             }

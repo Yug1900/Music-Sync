@@ -9,16 +9,25 @@ function Read-MusicSyncInput([string] $Prompt) {
     Read-Host $Prompt
 }
 
-function Get-MusicSyncMenuOptions {
+function Get-MusicSyncMenuOptions([bool] $ConfigExists = $false, [bool] $Advanced = $false) {
     @(
-        @{ Key = '1'; Command = 'Setup'; Group = 'SETUP'; Title = 'Create config'; Description = 'Create examples or secure existing settings.' }
-        @{ Key = '2'; Command = 'EditConfig'; Group = 'SETUP'; Title = 'Edit config'; Description = 'Change settings in Notepad.' }
+        @{ Key = 'S'; Command = 'Start'; Group = 'WORKFLOW'; Title = 'Start'; Description = $(if ($ConfigExists) { 'Check settings, match, convert and import.' } else { 'Create settings, then run the whole workflow.' }) }
+        if (-not $ConfigExists) {
+        @{ Key = '1'; Command = 'Configure'; Group = 'SETTINGS'; Title = 'Create config'; Description = 'Fill required settings in a guided setup.' }
+        } else {
+        @{ Key = '2'; Command = 'EditConfig'; Group = 'SETTINGS'; Title = 'Edit config'; Description = 'Change settings in Notepad.' }
+        }
+        if ($ConfigExists -and $Advanced) {
         @{ Key = '3'; Command = 'DryRun'; Group = 'PREPARE & SYNC'; Title = 'Dry run'; Description = 'Preview missing tracks; no imports.' }
         @{ Key = '4'; Command = 'Reconcile'; Group = 'PREPARE & SYNC'; Title = 'Match existing music'; Description = 'Save matches to prevent duplicates.' }
         @{ Key = '5'; Command = 'Review'; Group = 'PREPARE & SYNC'; Title = 'Review matches'; Description = 'Resolve uncertain matches in the terminal.' }
         @{ Key = '6'; Command = 'Sync'; Group = 'PREPARE & SYNC'; Title = 'Sync'; Description = 'Copy, convert and import missing tracks.' }
         @{ Key = '7'; Command = 'FirstImport'; Group = 'PREPARE & SYNC'; Title = 'First live import'; Description = 'Approve real imports by typing IMPORT.' }
         @{ Key = '8'; Command = 'Shortcut'; Group = 'TOOLS'; Title = 'Desktop shortcut'; Description = 'Install a one-click Sync launcher.' }
+        }
+        if ($ConfigExists) {
+        @{ Key = 'A'; Command = 'Advanced'; Group = 'TOOLS'; Title = $(if ($Advanced) { 'Hide advanced' } else { 'Advanced actions' }); Description = 'Run individual steps or install a shortcut.' }
+        }
         @{ Key = '9'; Command = 'ConfigPath'; Group = 'TOOLS'; Title = 'Choose config file'; Description = 'Use another trusted config this session.' }
         @{ Key = 'H'; Command = 'Help'; Group = 'TOOLS'; Title = 'Help & guide'; Description = 'Detailed instructions and command examples.' }
         @{ Key = '0'; Command = 'Exit'; Group = 'TOOLS'; Title = 'Exit'; Description = 'Close Music-Sync.' }
@@ -30,15 +39,19 @@ function Show-MusicSyncHelp {
 
 MUSIC-SYNC GUIDE
 
-Recommended first run:
-  1. Create configuration, then edit its examples with your actual settings.
-  2. In Apple Music > Settings > Files, enable copying to the Media folder.
-     Record that check with CopySettingConfirmed = $true in configuration.
-  3. Run a dry run and read its text report. Reconcile existing music and review
-     uncertain matches before importing. Reports are in Paths.Reports.
-  4. Choose the first-live-import option and type IMPORT when ready.
-  5. Use normal Sync or the desktop shortcut on subsequent runs.
-  6. Check capacity and selection in Apple Devices, then press Sync manually.
+Choose S - Start:
+  Configuration -> Preview & matching -> Review -> Convert & import -> Verify.
+  Missing configuration is created and completed with guided prompts. Existing
+  settings are reused. Apple Music's copy setting must be confirmed in setup.
+  The run advances automatically, using one fixed playlist snapshot throughout.
+  Only uncertain matches and first-live-import approval require a decision.
+  Type IMPORT at that approval prompt to submit real music for the first time.
+  Check capacity/selection in Apple Devices, then press Sync manually.
+
+The menu adapts:
+  Create config appears only when the file is missing; Edit config appears only
+  when it exists. Advanced reveals individual steps and shortcut installation.
+  Start checks incomplete existing configuration as well as missing files.
 
 Configuration:
   By default: %LOCALAPPDATA%\Music-Sync\Music-Sync.Config.ps1
@@ -64,13 +77,14 @@ Recovery and review:
 
 Direct command equivalents (PowerShell 7):
   ./Music-Sync.ps1                           # This interactive menu
+  ./Music-Sync.ps1 Start                     # Guided workflow, start to finish
   ./Music-Sync.ps1 Setup                     # Create/secure configuration
   ./Music-Sync.ps1 DryRun                    # Preview without importing
   ./Music-Sync.ps1 Reconcile                 # Save existing matches
   ./Music-Sync.ps1 Review                    # Review candidates in terminal
   ./Music-Sync.ps1 Sync                      # Normal live run
   ./Music-Sync.ps1 Sync -ApproveFirstImport  # Explicit first live import
-  ./Music-Sync.ps1 Setup -InstallShortcut   # Install direct-Sync shortcut
+  ./Music-Sync.ps1 Setup -InstallShortcut   # Install guided-Start shortcut
   ./Music-Sync.ps1 Help                      # This guide
   ./Music-Sync.ps1 -?                        # PowerShell parameter help
   ./Music-Sync.ps1 -ConfigPath 'C:\MyConfig\Music-Sync.Config.ps1'
@@ -86,8 +100,10 @@ function Show-MusicSyncMenu {
         [Parameter(Mandatory)] [string] $ConfigPath,
         [Parameter(Mandatory)] [scriptblock] $ExecuteAction
     )
-    $options = Get-MusicSyncMenuOptions
+    $advanced = $false
     while ($true) {
+        $exists = Test-Path -LiteralPath $ConfigPath -PathType Leaf
+        $options = Get-MusicSyncMenuOptions -ConfigExists $exists -Advanced $advanced
         Write-Host ''
         Write-Host '  █▀▄▀█ █ █ █▀ █ █▀▀   █▀ █▄█ █▄ █ █▀▀' -ForegroundColor Cyan
         Write-Host '  █ ▀ █ █▄█ ▄█ █ █▄▄   ▄█  █  █ ▀█ █▄▄' -ForegroundColor Cyan
@@ -95,7 +111,8 @@ function Show-MusicSyncMenu {
         Write-Host '  Navidrome  ->  Apple Music  ->  iPod' -ForegroundColor White
         Write-Host '  Prepare your music here. Sync the iPod in Apple Devices.' -ForegroundColor DarkGray
         Write-Host ''
-        Write-Host '  First time? Create config, edit it, then try a dry run.' -ForegroundColor Yellow
+        Write-Host '  Start walks through the timeline. Pauses only for decisions.' -ForegroundColor Yellow
+        Write-Host ('  Configuration: ' + $(if ($exists) { 'found; checked when you Start' } else { 'not created yet' })) -ForegroundColor DarkGray
         $group = ''
         foreach ($option in $options) {
             if ($option.Group -ne $group) {
@@ -115,6 +132,7 @@ function Show-MusicSyncMenu {
         if (-not $selected.Count) { Write-Host 'Choose one of the listed numbers, H for help, or 0 to exit.'; continue }
         $option = $selected[0]
         if ($option.Command -eq 'Exit') { return }
+        if ($option.Command -eq 'Advanced') { $advanced = -not $advanced; continue }
         if ($option.Command -eq 'Help') { Show-MusicSyncHelp; continue }
         if ($option.Command -eq 'ConfigPath') {
             $path = Read-MusicSyncInput 'Configuration path (blank keeps the current path)'

@@ -19,15 +19,27 @@ Run this in PowerShell 7:
 ./Music-Sync.ps1
 ```
 
-The terminal menu explains every option before you choose it: create configuration, edit it in Notepad, preview a dry run, reconcile existing tracks, review uncertain matches, run Sync, approve the first live import, install the desktop shortcut, choose another configuration file, read help, or exit. No workflow action starts simply by opening the menu. Actions return to the menu when finished, including after a recoverable error.
+Choose **S — Start** to run the timeline from beginning to end:
 
-Use the numbered options in the suggested order for first-time setup. First-live-import approval requires typing `IMPORT`; choosing normal Sync does not grant that approval. No browser interface is involved. Changing the configuration path affects the current menu session only.
+**Configuration → Preview & matching → Review → Convert & import → Verify.**
 
-You can still use the direct commands below. `./Music-Sync.ps1 Help` shows the built-in workflow guide, and `./Music-Sync.ps1 -?` shows detailed PowerShell parameter help. The desktop shortcut explicitly runs `Sync`, preserving one-click operation.
+Start creates a missing configuration file and prompts for the required values. It reuses existing settings and asks only for missing values. The password prompt is hidden; discovered Apple Music locations are offered for you to confirm. Configuration remains an editable script with its examples and comments preserved. Copy-to-media confirmation is required before continuing. The same playlist snapshot is used throughout preview, reconciliation, review and import.
+
+The menu adapts on every redraw: **Create config** appears only when the file is missing; **Edit config** appears only when it exists. **Advanced actions** reveals individual steps and shortcut installation after a config exists. Opening the menu itself performs no workflow work. Actions return to the menu when finished, including after an error. Changing the configuration path affects the current menu session only.
+
+During Start, uncertain candidate matches prompt for review, and the first live import requires typing `IMPORT` after a preview report has been written. Other stages advance automatically. Unresolved tracks without reviewable candidates remain reported and blocked while safe tracks proceed. On later runs, confirmed managed-copy behavior removes the first-import prompt. Apple Devices sync remains manual.
+
+You can also run `./Music-Sync.ps1 Start` directly. `./Music-Sync.ps1 Help` shows the workflow guide, and `./Music-Sync.ps1 -?` shows PowerShell parameter help. Newly installed desktop shortcuts run `Start`; reinstall an older shortcut to update its target. Direct commands below remain available for individual steps.
 
 ## Setup
 
 Run from PowerShell 7 in this folder:
+
+```powershell
+./Music-Sync.ps1 Start   # Guided setup followed by the workflow
+```
+
+For manual configuration instead:
 
 ```powershell
 ./Music-Sync.ps1 Setup
@@ -61,7 +73,7 @@ Only tracks in the current playlist are eligible for new work. Existing pending 
 
 ## First live import and one-click operation
 
-Review the dry-run report before explicitly approving the first live import:
+Start writes a preview report and asks you to type `IMPORT` before the first live import. For individual commands, review the dry-run report before explicitly approving:
 
 ```powershell
 ./Music-Sync.ps1 Sync -ApproveFirstImport
@@ -75,7 +87,7 @@ After a successful first import:
 ./Music-Sync.ps1 Setup -InstallShortcut
 ```
 
-The shortcut opens progress in PowerShell and pauses at the final summary. It targets a validated standalone PowerShell 7 installation and refuses to depend on the Codex bundled runtime. You can also run `./Music-Sync.ps1 Sync`. Use `-ConfigPath 'C:\path\Music-Sync.Config.ps1'` for a different protected configuration.
+The shortcut runs the guided Start workflow, opens progress in PowerShell and pauses at the final summary. It targets a validated standalone PowerShell 7 installation and refuses to depend on the Codex bundled runtime. You can still run `./Music-Sync.ps1 Sync` for the original direct workflow. Use `-ConfigPath 'C:\path\Music-Sync.Config.ps1'` for a different protected configuration.
 
 When preparation is complete, open Apple Devices, check its selection/capacity, and **press Sync manually**. The program does not check iPod capacity or change Apple Devices selections.
 
@@ -99,9 +111,10 @@ Changing the server or Apple Music destination paths requires explicit state mig
 ```powershell
 ./tests/Run-Tests.ps1
 ./tests/Test-Menu.ps1
+./tests/Test-Setup.ps1
 ```
 
-The dependency-free test harness generates real short FLACs and ALACs with FFmpeg under ignored `.test-work` folders. It covers conversion/artwork, matching, hashes, journal persistence, locks, interrupted handoffs, simulated imports, partial/delayed imports, repeat-run duplicate prevention, failed-worker isolation, configuration guards, and the Subsonic request contract. Menu tests cover dispatch, input validation, help, explicit first-import approval, error recovery, configuration selection, and the actual no-command entry point. Tests never touch the configured real library, start Apple Music, or contact your server. Pass `-KeepArtifacts` to the audio test harness to inspect fixtures.
+The dependency-free test harness generates real short FLACs and ALACs with FFmpeg under ignored `.test-work` folders. It covers conversion/artwork, matching, hashes, journal persistence, locks, interrupted handoffs, simulated imports, partial/delayed imports, repeat-run duplicate prevention, failed-worker isolation, configuration guards, the Subsonic request contract, and the guided single-snapshot timeline. Menu/setup tests cover dynamic choices, dispatch, approval cancellation, setup resumption, protected atomic config updates, password escaping, and preservation of examples/comments. Tests never touch the configured real library, start Apple Music, or contact your server. Pass `-KeepArtifacts` to the audio test harness to inspect fixtures.
 
 Real SMB mappings, installed-server behavior, Apple Music launching/import consumption, standalone shortcut execution, and manual iPod sync still require local setup and a separately approved live test.
 
