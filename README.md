@@ -1,0 +1,100 @@
+# Music-Sync
+
+Prepare one named Navidrome playlist for Apple Music on Windows and a manually synced iPod. Original FLACs are copied from your mapped SMB library, converted to 16-bit/44.1 kHz ALAC, submitted as a batch, and confirmed against managed-media files before cleanup.
+
+## Requirements
+
+- Windows and **PowerShell 7.0 or later** (`pwsh.exe`). The entry script rejects Windows PowerShell 5.1 before doing any work.
+- FFmpeg and ffprobe on PATH, or configured executable paths. No converter script or external PowerShell module is required beyond PowerShell 7's bundled ThreadJob module.
+- Apple Music for Windows, with **Copy files to Media folder when adding to library** enabled.
+- An accessible mapped SMB library (such as `M:`), and a dedicated Navidrome account supporting Subsonic token/password authentication.
+
+The implementation uses .NET APIs available in PowerShell 7.0. Development tests currently run on PowerShell 7.6; CI runs the GitHub Windows runner's PowerShell 7.
+
+## Setup
+
+Run from PowerShell 7 in this folder:
+
+```powershell
+./Music-Sync.ps1 Setup
+notepad "$env:LOCALAPPDATA\Music-Sync\Music-Sync.Config.ps1"
+```
+
+Setup creates an account-restricted, **editable PowerShell configuration script**. It never overwrites an existing configuration. Every option has comments or examples in [Music-Sync.Config.example.ps1](Music-Sync.Config.example.ps1). Do not add credentials to the committed example. Configuration scripts are executable code; load only your own trusted file.
+
+Fill in:
+
+1. Navidrome URL, dedicated username/password, and exact playlist name. Playlist names are case-sensitive and receive no Unicode normalization.
+2. The source root and path prefix mapping. For API path `/music/Artist/Album/01.flac`, setting `Root = 'M:\Music'` and `ApiPathPrefix = '/music/'` resolves to `M:\Music\Artist\Album\01.flac`. With an empty prefix, API paths must already be relative to the source root. Absolute paths, traversal, and reparse points are rejected.
+3. Active Apple Music import/media directories. On the development machine, candidates were `C:\Users\euper\Music\Apple Music\Media` and its `Automatically Add to Apple Music` subfolder. Verify your active settings; these paths are not hardcoded.
+4. Check Apple Music **Settings > Files > Copy files to Media folder when adding to library**, then set `CopySettingConfirmed = $true`. Setup prints an installed application launch target when it can discover one. Configure `LaunchTarget`, or open Apple Music before a run.
+
+The configured source, managed media, workspace, reports, and state directories must be separate trees. The import directory must be beneath the media root. Run under your regular account so mapped drives and Apple Music are available.
+
+## Reconcile and inspect safely
+
+```powershell
+./Music-Sync.ps1 DryRun
+./Music-Sync.ps1 Reconcile
+./Music-Sync.ps1 Review
+```
+
+`DryRun` contacts Navidrome, scans managed media, probes eligible sources, and writes reports. It does not create/modify the manifest, copy/transcode sources, submit music, launch Apple Music, or clean artifacts. Its reconciliation results are hypothetical. `Reconcile` persists unambiguous existing matches without importing. `Review` presents uncertain candidates in the terminal, saves explicit selections, and leaves skipped cases unresolved.
+
+Track matching uses artist, album and title; Unicode NFC; trimmed/collapsed whitespace; case-insensitive tags; and a configurable two-second duration tolerance. Conflicting numeric filename prefixes, track numbers, or disc numbers reject a candidate. Apple-renamed text filenames are supporting evidence, not an exact-name requirement. Missing identifying metadata or multiple plausible candidates require review. Managed media containing unreadable audio files or reparse points blocks reconciliation/import until inspected; an incomplete index cannot prove a track is missing.
+
+Only tracks in the current playlist are eligible for new work. Existing pending submissions are checked even if they have left the playlist. Repeated playlist entries are processed once per Navidrome ID.
+
+## First live import and one-click operation
+
+Review the dry-run report before explicitly approving the first live import:
+
+```powershell
+./Music-Sync.ps1 Sync -ApproveFirstImport
+```
+
+This command places real files into Apple Music. It checks your recorded copy-setting confirmation and validates managed-copy behavior when a submitted track is found in the distinct managed-media tree. Until that succeeds, cleanup of import leftovers is disabled and the explicit approval switch remains required. The program does not read or modify undocumented Apple Music preference databases.
+
+After a successful first import:
+
+```powershell
+./Music-Sync.ps1 Setup -InstallShortcut
+```
+
+The shortcut opens progress in PowerShell and pauses at the final summary. It targets a validated standalone PowerShell 7 installation and refuses to depend on the Codex bundled runtime. You can also run `./Music-Sync.ps1 Sync`. Use `-ConfigPath 'C:\path\Music-Sync.Config.ps1'` for a different protected configuration.
+
+When preparation is complete, open Apple Devices, check its selection/capacity, and **press Sync manually**. The program does not check iPod capacity or change Apple Devices selections.
+
+## Integrity, recovery, and limits
+
+- One SMB copy worker overlaps with up to two transcode workers by default. All copy/transcode work finishes before the submission phase. Filesystem handoffs are individually journaled; the batch is not an atomic multi-file transaction.
+- SHA-256 verifies each copied FLAC against the bytes read from SMB. Completed outputs undergo full decode, codec/profile, duration, metadata, and artwork checks before their hashes are saved. Hashes verify recovery artifacts, not FLAC-to-ALAC library identity.
+- Only reliably identified 16/24-bit FLAC is accepted. Outputs use no dithering for 16-bit input and triangular dithering for 24-bit input. Mono/stereo are supported; other channel layouts are reported without silently downmixing. Metadata that cannot be represented/preserved in M4A causes a reported conversion failure rather than silent loss.
+- Valid completed stages are reused after interruption. Partial files are never submitted. The manifest/journal is atomically replaced with a `.bak` backup; a missing/corrupt primary never silently becomes an empty manifest.
+- Unique run filenames and no-overwrite handoffs avoid import collisions. Submission uses a sibling `.Music-Sync-staging` directory outside the managed-media root on the destination volume, so cross-volume copies never expose partial files to Apple Music. Interrupted staging files may require manual inspection; they are never treated as imported.
+- A run waits once for 180–300 seconds (240 by default). Positive confirmation requires exactly one plausible managed-media match. An import folder file disappearing is not confirmation.
+- Confirmed tracks are append-only. Source updates, playlist removals, or missing confirmed destination files never trigger automatic regeneration/deletion.
+- Unconfirmed/ambiguous imports stay in place and are checked on later runs. A handoff interrupted at an uncertain point is never automatically repeated. Review those cases in Apple Music and preserve the journal; do not delete state to force a retry.
+- Text and JSON reports are under the configured reports directory. Only named reports older than the configured retention expire. Recovery artifacts never expire automatically. State/report files include library metadata and paths, but never credentials.
+- Credentials are posted as salted Subsonic tokens, not added to URLs; HTTPS is required unless explicitly opted out. Redirects are rejected. Setup/runtime verify account-restricted configuration ACLs. Proxy authentication schemes other than this Subsonic mechanism are not implemented and fail safely.
+
+Changing the server or Apple Music destination paths requires explicit state migration/reconciliation. Keep the old state, backup and recovery artifacts. Do not repoint a confirmed manifest at a different library.
+
+## Tests
+
+```powershell
+./tests/Run-Tests.ps1
+```
+
+The dependency-free test harness generates real short FLACs and ALACs with FFmpeg under ignored `.test-work` folders. It covers conversion/artwork, matching, hashes, journal persistence, locks, interrupted handoffs, simulated imports, partial/delayed imports, repeat-run duplicate prevention, failed-worker isolation, configuration guards, and the Subsonic request contract. It never touches the configured real library, starts Apple Music, or contacts your server. Pass `-KeepArtifacts` to inspect fixtures.
+
+Real SMB mappings, installed-server behavior, Apple Music launching/import consumption, standalone shortcut execution, and manual iPod sync still require local setup and a separately approved live test.
+
+## Specification and references
+
+The original [specification](navidrome-apple-music-ipod-sync-spec.md) is retained unchanged as requirements history. Approved implementation choices are recorded in this README and the example configuration: PowerShell 7, script-editable settings, console review/text reports, SHA-256 artifact checks, four-minute wait, two-second matching tolerance, and the documented defaults.
+
+- [Navidrome Subsonic API compatibility](https://www.navidrome.org/docs/developers/subsonic-api/)
+- [Subsonic API authentication](https://www.subsonic.org/pages/api.jsp)
+- [Apple Music Windows Files settings](https://support.apple.com/en-ca/guide/music-windows/mus0f5accea/windows)
+- [FFmpeg audio resampling](https://ffmpeg.org/ffmpeg-filters.html#aresample-1)

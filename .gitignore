@@ -1,0 +1,11 @@
+# Real configuration, credentials and runtime data must stay local.
+Music-Sync.Config.ps1
+*.local.ps1
+state/
+work/
+reports/
+*.partial
+*.tmp
+TestResults/
+.test-work/
+.DS_Store
