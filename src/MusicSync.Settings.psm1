@@ -1,5 +1,6 @@
 #Requires -Version 7.0
 Set-StrictMode -Version 3.0
+. (Join-Path $PSScriptRoot 'MusicSync.Console.ps1')
 $ErrorActionPreference = 'Stop'
 
 function Read-SettingsInput([string] $Prompt, [switch] $Secret) {
@@ -37,6 +38,7 @@ function Get-SettingsFields {
         @{Key='Processing.TranscodeWorkers';Label='Transcode workers';Tab='Advanced';Type='Int';Min=1;Max=8;Help='Concurrent conversion workers (1–8); default 2.'}
         @{Key='Processing.ReserveGiB';Label='Free-space reserve (GiB)';Tab='Advanced';Type='Number';Min=0;Max=1000000;Help='Reserve beyond estimated batch space; default 2 GiB.'}
         @{Key='Processing.ReportRetentionDays';Label='Report retention (days)';Tab='Advanced';Type='Int';Min=1;Max=36500;Help='Report retention only. Recovery state and audio artifacts never expire automatically.'}
+        @{Key='Processing.ScanWorkers';Label='Media scan workers';Tab='Advanced';Type='Int';Min=1;Max=8;Help='Concurrent media probes (1–8); default 4. Reduce this for slower disks.'}
     )
 }
 
@@ -100,19 +102,39 @@ function Show-MusicSyncSettings([string] $ConfigPath) {
     $allFields = Get-SettingsFields
     while ($true) {
         $fields = @($allFields | Where-Object Tab -eq $tab)
-        Write-Host "`n  SETTINGS    [E] Essentials    [A] Advanced" -ForegroundColor Cyan
-        Write-Host "  $tab | $($changes.Count) unsaved change(s)" -ForegroundColor Yellow
+        Write-SyncHeader 'Settings' 'Select a field to edit. Changes are saved together.'
+        Write-SyncText $(if ($tab -eq 'Essentials') { '[E] ESSENTIALS     [A] Advanced' } else { '[E] Essentials     [A] ADVANCED' }) Cyan
+        Write-SyncText $(if ($changes.Count) { "$($changes.Count) unsaved change(s)  /  * marks an edited field" } else { 'All changes saved' }) $(if ($changes.Count) { 'Yellow' } else { 'Gray' })
+        Write-Host ''
+        $previousGroup = ''
         for ($i=0; $i -lt $fields.Count; $i++) {
             $field = $fields[$i]
+            $fieldGroup = ($field.Key -split '\.')[0]
+            if ($fieldGroup -ne $previousGroup) {
+                $groupTitle = switch ($fieldGroup) {
+                    'Navidrome' { 'Navidrome account' }
+                    'PlaylistName' { 'Your playlist' }
+                    'Source' { 'Source library' }
+                    'AppleMusic' { 'Apple Music' }
+                    'Paths' { 'Storage & reports' }
+                    'Tools' { 'Audio tools' }
+                    'Matching' { 'Track matching' }
+                    'Processing' { 'Processing' }
+                    default { $fieldGroup }
+                }
+                Write-SyncSection $groupTitle
+                $previousGroup = $fieldGroup
+            }
             $value = $(if ($changes.ContainsKey($field.Key)) { $changes[$field.Key] } else { Get-SettingValue $config $field.Key })
             if ($field.Type -eq 'Password') { $display = $(if ($value) {'<hidden; set>'} else {'<not set>'}) }
             elseif ($value -is [bool]) { $display = $value.ToString().ToLowerInvariant() }
             else { $display = $(if ([string]$value) {[string]$value} else {'<empty>'}) }
             $display = [regex]::Replace($display,'[\x00-\x1F\x7F]',' ')
-            if ($display.Length -gt 70) { $display = $display.Substring(0,67) + '...' }
-            Write-Host ('  [{0,2}] {1,-25} {2}{3}' -f ($i+1),$field.Label,$(if ($changes.ContainsKey($field.Key)) {'* '} else {''}),$display)
+            Write-SyncOption ($i+1) ($field.Label + $(if ($changes.ContainsKey($field.Key)) {' *'} else {''})) $display
         }
-        Write-Host '  Select a number to edit. [S] Save & back  [D] Discard  [0] Back'
+        Write-Host ''
+        Write-SyncRule
+        Write-SyncText '[S] Save & back    [D] Discard    [0] Back' Cyan
         $choice = Read-SettingsInput 'Settings'
         if ($null -eq $choice) { Write-Host 'Input closed. Unsaved changes discarded.'; return }
         $choice = $choice.Trim()
@@ -141,8 +163,8 @@ function Show-MusicSyncSettings([string] $ConfigPath) {
         $number = 0
         if (-not [int]::TryParse($choice,[ref]$number) -or $number -lt 1 -or $number -gt $fields.Count) { Write-Host 'Choose a listed setting or tab.'; continue }
         $field = $fields[$number-1]
-        Write-Host "`n  $($field.Label): $($field.Help)" -ForegroundColor Cyan
-        Write-Host '  Blank keeps the value; /cancel returns; /clear empties optional settings.'
+        Write-SyncHeader $field.Label $field.Help 'MUSIC-SYNC / SETTINGS'
+        Write-SyncText 'Blank keeps the value; /cancel returns; /clear empties optional settings.'
         while ($true) {
             $inputValue = Read-SettingsInput 'New value' -Secret:($field.Type -eq 'Password')
             if ($null -eq $inputValue) { Write-Host 'Input closed. Unsaved changes discarded.'; return }

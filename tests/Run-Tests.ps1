@@ -116,12 +116,21 @@ try {
     Assert $result.Success "16-bit conversion: $($result.Reason)"
     $outInfo = Get-MediaInfo $output $c
     Assert ($outInfo.Codec -eq 'alac' -and $outInfo.Bits -eq 16 -and $outInfo.Rate -eq 44100 -and $outInfo.Artwork) 'Required output audio and artwork'
+    $cover = Join-Path $c.Paths.Workspace 'cover.jpg'
+    $artResult = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-y','-i',$output,'-map','0:v:0','-c','copy',$cover)
+    Assert ($artResult.ExitCode -eq 0 -and (Get-Item -LiteralPath $cover).Length -gt 0) 'Completed output contains an extractable embedded cover'
+    $coverBefore = (Get-FileHash -LiteralPath $cover).Hash
+    $referenceCover = Join-Path $c.Paths.Workspace 'reference-cover.jpg'
+    $referenceArt = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-y','-i',$copy,'-map','0:v:0','-c:v','mjpeg','-q:v','2','-frames:v','1',$referenceCover)
+    Assert ($referenceArt.ExitCode -eq 0 -and (Get-FileHash -LiteralPath $referenceCover).Hash -ceq $coverBefore) 'Artwork matches the JPEG quality used by alac-library-tools'
     foreach ($key in @('lastfm_url','musicbrainz_trackid','replaygain_track_gain','lyrics','album_artist','mood','track','disc')) {
         Assert ($outInfo.Tags[$key] -ceq $info.Tags[$key]) "Preserved rich FLAC metadata: $key"
     }
     $audioBefore = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-i',$output,'-map','0:a:0','-f','hash','-hash','sha256','-')
     $extraTags = [Collections.Generic.Dictionary[string,string]]::new(); $extraTags.Add('extra_fixture','additional value')
     [MusicSync.Mp4Metadata]::Append($output, $extraTags)
+    $artResult = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-y','-i',$output,'-map','0:v:0','-c','copy',$cover)
+    Assert ($artResult.ExitCode -eq 0 -and (Get-FileHash -LiteralPath $cover).Hash -ceq $coverBefore) 'Appending custom metadata preserves the exact embedded artwork bytes'
     $audioAfter = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-i',$output,'-map','0:a:0','-f','hash','-hash','sha256','-')
     Assert ($audioBefore.ExitCode -eq 0 -and $audioAfter.ExitCode -eq 0 -and $audioBefore.Output -ceq $audioAfter.Output) 'Metadata editing leaves decoded audio unchanged'
     $frontMoov = Join-Path $c.Paths.Workspace 'front-moov.m4a'
@@ -171,6 +180,45 @@ try {
     $bad = Convert-Track (Join-Path $c.Paths.Workspace 'bad.flac') (Join-Path $c.Paths.Workspace 'bad.m4a') $c
     Assert (-not $bad.Success -and -not (Test-Path -LiteralPath (Join-Path $c.Paths.Workspace 'bad.m4a'))) 'Bad input never becomes importable output'
 
+    Write-Host 'Parallel managed-media scans'
+    $scanConfig = New-Fixture 'parallel-scan'
+    foreach ($i in 1..8) { Copy-Item -LiteralPath $output -Destination (Join-Path $scanConfig.AppleMusic.MediaFolder "$i.m4a") }
+    Copy-Item -LiteralPath $output -Destination (Join-Path $scanConfig.AppleMusic.ImportFolder 'excluded.m4a')
+    $scanConfig.Processing.ScanWorkers = 1
+    $serial = Get-ManagedIndex $scanConfig
+    $scanConfig.Processing.ScanWorkers = 4
+    $parallel = Get-ManagedIndex $scanConfig
+    Assert ($serial.Complete -and $parallel.Complete -and $parallel.Items.Count -eq 8) 'Parallel scanning covers every managed file and excludes imports'
+    Assert (($serial.Items | ConvertTo-Json -Depth 10 -Compress) -ceq ($parallel.Items | ConvertTo-Json -Depth 10 -Compress)) 'Serial and parallel scan metadata and ordering agree'
+    $tracker = [MusicSync.MediaChangeTracker]::new($scanConfig.AppleMusic.MediaFolder)
+    $newDirectory = Join-Path $scanConfig.AppleMusic.MediaFolder 'New Album'
+    $newMedia = Join-Path $newDirectory '01 Song.m4a'
+    try {
+        [void][IO.Directory]::CreateDirectory($newDirectory)
+        Copy-Item -LiteralPath $output -Destination $newMedia
+        $verified = Get-ImportVerificationIndex $scanConfig $parallel $tracker
+        Assert ($verified.Complete -and $verified.Items.Count -eq 9 -and $verified.ProbedFiles -eq 1) 'Import verification probes only the new file and reuses eight baseline entries'
+        Remove-Item -LiteralPath (Join-Path $scanConfig.AppleMusic.MediaFolder '1.m4a')
+        $verified = Get-ImportVerificationIndex $scanConfig $parallel $tracker
+        Assert ($verified.Complete -and $verified.Items.Count -eq 8) 'Change-based verification removes deleted cached destinations'
+        Assert-Throws { Get-ImportVerificationIndex $scanConfig $parallel ([pscustomobject]@{Overflowed=$true}) } '*change tracking is incomplete*'
+    } finally { $tracker.Dispose() }
+    Copy-Item -LiteralPath $output -Destination (Join-Path $scanConfig.AppleMusic.MediaFolder '1.m4a')
+    Remove-Item -LiteralPath $newMedia
+    Remove-Item -LiteralPath $newDirectory
+    [IO.File]::WriteAllText((Join-Path $scanConfig.AppleMusic.MediaFolder 'bad.m4a'), 'invalid')
+    $incomplete = Get-ManagedIndex $scanConfig
+    Assert (-not $incomplete.Complete -and $incomplete.Items.Count -eq 8 -and $incomplete.Warnings.Count -eq 1) 'Parallel probe failures mark the scan incomplete without losing good files'
+    $scanConfig.Tools.FFprobe = 'missing-probe.exe'
+    $failedScan = Get-ManagedIndex $scanConfig
+    Assert (-not $failedScan.Complete -and $failedScan.Warnings.Count -eq 9) 'Worker probe failures cannot produce a falsely complete empty index'
+    foreach ($invalid in @('4',0,9,1.5,$true,$null)) {
+        $scanConfig.Processing.ScanWorkers = $invalid
+        Assert-Throws { Get-ScanWorkerCount $scanConfig } '*integer from 1 to 8*'
+    }
+    $scanConfig.Processing.Remove('ScanWorkers')
+    Assert ((Get-ScanWorkerCount $scanConfig) -eq 4) 'Older configurations default to four scan workers'
+
     Write-Host 'Durable state, handoff interruption, and cleanup'
     $refreshState = New-SyncState $c
     $oldTrack = New-Track 'refresh' 'Artist/Album/01-01 - Song.flac'
@@ -187,7 +235,8 @@ try {
     Update-Reconciliation $refreshState @{Name='iPod';Entries=@($otherTrack)} @() (New-Counts) $c
     Assert ($refreshRecord.Track.path -ceq $realTrack.path) 'Potentially submitted tracks preserve verification evidence'
     $refreshRecord.Import = ''; Set-TrackStage $refreshRecord 'Confirmed'
-    Update-Reconciliation $refreshState @{Name='iPod';Entries=@($otherTrack)} @() (New-Counts) $c
+    $refreshRecord.Destination = Join-Path $c.AppleMusic.MediaFolder 'existing.m4a'
+    Update-Reconciliation $refreshState @{Name='iPod';Entries=@($otherTrack)} @(@{Path=$refreshRecord.Destination}) (New-Counts) $c
     Assert ($refreshRecord.Track.path -ceq $realTrack.path -and $refreshRecord.Stage -eq 'Confirmed') 'Confirmed entries remain append-only after API path changes'
     $state = New-SyncState $c; $track = New-Track
     $record = New-TrackRecord $track 'iPod'; $state.Tracks.one = $record
@@ -224,6 +273,34 @@ try {
     Assert ($record.Stage -eq 'Confirmed') 'Playlist removal does not unconfirm or remove destination'
     Assert ((Protect-ReportText 'fixture-secret fixture-user' $c) -notmatch 'fixture-secret|fixture-user') 'Secret redaction'
 
+    Write-Host 'Missing confirmed destinations and safe restoration'
+    $c = New-Fixture 'missing-destinations'; $track = New-Track
+    $snapshot = @{Name='iPod';Entries=@($track,$track)}
+    $media = @{Path=(Join-Path $c.AppleMusic.MediaFolder '01 Song.m4a'); Duration=0.3
+        Tags=@{artist='Artist';album='Album';title='Song';track='1';disc='1'}}
+    $state = New-SyncState $c; $record = New-TrackRecord $track 'iPod'; $state.Tracks.one = $record
+    Confirm-Track $record $media 'ExplicitTerminalReview'
+    $record.Import = Join-Path $c.AppleMusic.ImportFolder 'old-submission.m4a'
+    $record.SubmittedUtc = '2026-01-01T00:00:00Z'
+    $counts = New-Counts
+    Update-Reconciliation $state $snapshot @($media) $counts $c
+    Assert ($record.Stage -eq 'Confirmed' -and $record.MatchEvidence.Method -eq 'ExplicitTerminalReview') 'Existing confirmed files keep their review evidence'
+    $moved = $media.Clone(); $moved.Path = Join-Path $c.AppleMusic.MediaFolder 'renamed.m4a'
+    Update-Reconciliation $state $snapshot @($moved) $counts $c
+    Assert ($record.Stage -eq 'Confirmed' -and $record.Destination -eq $moved.Path -and $counts.ImportsConfirmed -eq 0) 'Moved files reconcile without a new import or inflated import count'
+    Update-Reconciliation $state $snapshot @($media,$media) $counts $c
+    Assert ($record.Stage -eq 'Ambiguous' -and $record.SubmittedUtc) 'Ambiguous replacements retain previous handoff evidence and block restoration'
+    Save-SyncState $state $c.Paths.StateFile
+    $state = Read-SyncState $c.Paths.StateFile $c; $record = $state.Tracks.one
+    Update-Reconciliation $state $snapshot @() $counts $c
+    Assert ($record.Stage -eq 'Eligible' -and -not $record.Import -and -not $record.SubmittedUtc) 'Missing confirmed files become eligible even after an ambiguous run and journal reload'
+    Assert ($record.PreviousConfirmation.Destination -eq $moved.Path -and $record.PreviousConfirmation.SubmittedUtc) 'Restoration preserves the previous confirmation in the journal'
+    Confirm-Track $record $media 'MetadataDurationReconciliation'
+    $record.Import = Join-Path $c.AppleMusic.ImportFolder 'leftover.m4a'; $record.SubmittedUtc = '2026-01-01T00:00:00Z'
+    [IO.File]::WriteAllText($record.Import, 'pending leftover')
+    Update-Reconciliation $state $snapshot @() $counts $c
+    Assert ($record.Stage -eq 'Unresolved' -and (Test-Path -LiteralPath $record.Import)) 'An import leftover prevents automatic restoration and is retained'
+
     Write-Host 'Coordinator integration with simulated Navidrome and Apple Music'
     $c = New-Fixture 'integration'
     $source = Join-Path $c.Source.Root '01 Song.flac'; New-Audio $source 16 -Artwork
@@ -233,6 +310,9 @@ try {
     $module = Get-Module MusicSync
     & $module {
         $script:FixtureWaits = 0
+        $script:FixtureScanReads = 0
+        $script:OriginalManagedIndex = ${function:Get-ManagedIndex}
+        function script:Get-ManagedIndex($Config) { $script:FixtureScanReads++; & $script:OriginalManagedIndex $Config }
         $script:FixtureSnapshotReads = 0
         $script:FixtureApprovals = 0
         $script:FixtureApprove = $false
@@ -267,7 +347,9 @@ try {
     Assert (@(Get-ChildItem -LiteralPath $c.Paths.Workspace -Recurse -File).Count -eq 0) 'Cancellation copies no new audio'
     & $module { $script:FixtureApprove = $true }
     $reads = & $module { $script:FixtureSnapshotReads }
+    $scanReads = & $module { $script:FixtureScanReads }
     Invoke-MusicSync Start $configPath
+    Assert ((& $module { $script:FixtureScanReads }) -eq ($scanReads + 1)) 'Automatic import verification performs no second full library scan'
     Assert ((& $module { $script:FixtureSnapshotReads }) -eq ($reads + 1)) 'Preview, reconcile and import share one snapshot'
     $loaded = Read-SyncState $c.Paths.StateFile $c
     Assert ($loaded.Tracks.one.Stage -eq 'Confirmed') 'End-to-end import confirmation'
@@ -280,8 +362,118 @@ try {
     Assert ((& $module { $script:FixtureApprovals }) -eq 2) 'Confirmed workflow does not request approval again'
     Assert ((& $module { $script:FixtureWaits }) -eq 1) 'Second run submits/waits zero times'
     Assert ((Get-FileHash -LiteralPath (Join-Path $c.AppleMusic.MediaFolder '01 Song.m4a')).Hash -ceq $before) 'Destination untouched'
+    $stateBeforeDeletion = (Get-FileHash -LiteralPath $c.Paths.StateFile).Hash
+    Remove-Item -LiteralPath (Join-Path $c.AppleMusic.MediaFolder '01 Song.m4a')
+    $badMedia = Join-Path $c.AppleMusic.MediaFolder 'unreadable.m4a'
+    [IO.File]::WriteAllText($badMedia, 'invalid media')
+    Assert-Throws { Invoke-MusicSync DryRun $configPath } '*scan is incomplete*'
+    Assert ((Get-FileHash -LiteralPath $c.Paths.StateFile).Hash -ceq $stateBeforeDeletion) 'Incomplete scans never invalidate saved confirmations'
+    Remove-Item -LiteralPath $badMedia
+    Invoke-MusicSync DryRun $configPath
+    $preview = Get-ChildItem -LiteralPath $c.Paths.Reports -Filter '*.json' | Sort-Object Name | Select-Object -Last 1 | Get-Content -Raw | ConvertFrom-Json -AsHashtable
+    Assert ($preview.Counts.MissingConfirmed -eq 1 -and $preview.Counts.AlreadyConfirmed -eq 0 -and $preview.Counts.Selected -eq 1) 'DryRun detects a deleted managed file and selects it for restoration'
+    Assert ((Get-FileHash -LiteralPath $c.Paths.StateFile).Hash -ceq $stateBeforeDeletion) 'Missing-file preview does not change the journal'
+    Assert ((& $module { $script:FixtureWaits }) -eq 1) 'Missing-file preview does not import'
+    Invoke-MusicSync Start $configPath
+    $restored = Read-SyncState $c.Paths.StateFile $c
+    Assert ($restored.Tracks.one.Stage -eq 'Confirmed' -and (Test-Path -LiteralPath $restored.Tracks.one.Destination)) 'Start restores and confirms the deleted managed file'
+    Assert ((& $module { $script:FixtureWaits }) -eq 2) 'Deleted confirmed file is submitted once'
+    Invoke-MusicSync Start $configPath
+    Assert ((& $module { $script:FixtureWaits }) -eq 2) 'Restored files are not submitted again on subsequent runs'
     $allReports = Get-ChildItem -LiteralPath $c.Paths.Reports -File | Get-Content -Raw
     Assert (($allReports -join '') -notmatch 'fixture-secret') 'Reports contain no password'
+
+    Write-Host 'Manual import fallback, confirmation, and resumed handoffs'
+    & $module {
+        $script:ManualPrompts = 0; $script:ManualMode = 'Cancel'
+        function script:Wait-ImportBatch($Seconds) { $script:FixtureWaits++ }
+        function script:Request-ManualImportCompletion($Records, $Config) {
+            $script:ManualPrompts++
+            if ($script:ManualMode -eq 'Acknowledge') { $script:ManualMode = 'Cancel'; return $true }
+            if ($script:ManualMode -eq 'Incomplete') {
+                [IO.File]::WriteAllText((Join-Path $Config.AppleMusic.MediaFolder 'broken.m4a'), 'invalid')
+                return $true
+            }
+            if ($script:ManualMode -eq 'Import') {
+                foreach ($record in $Records) {
+                    if (Test-WithinPath $record.ManualImport $Config.AppleMusic.MediaFolder) { throw 'Manual import must be outside managed media' }
+                    Copy-Item -LiteralPath $record.ManualImport -Destination (Join-Path $Config.AppleMusic.MediaFolder '01 Song.m4a')
+                }
+                return $true
+            }
+            return $false
+        }
+    }
+    Remove-Item -LiteralPath $restored.Tracks.one.Destination
+    Invoke-MusicSync Start $configPath
+    $manualState = Read-SyncState $c.Paths.StateFile $c
+    Assert ((& $module { $script:ManualPrompts }) -eq 1 -and $manualState.Tracks.one.Stage -eq 'Unresolved') 'Failed auto import offers manual recovery; cancellation leaves it pending'
+    Assert (Test-Path -LiteralPath $manualState.Tracks.one.Import) 'Cancellation retains the submitted file'
+    Assert (Test-Path -LiteralPath $manualState.Tracks.one.Output) 'Cancellation retains recovery output'
+    Assert ((Test-Path -LiteralPath $manualState.Tracks.one.ManualImport) -and -not (Test-WithinPath $manualState.Tracks.one.ManualImport $c.AppleMusic.MediaFolder)) 'Manual import is staged outside Media with a readable filename'
+    Remove-Item -LiteralPath $manualState.Tracks.one.Import
+    & $module { function script:Request-MissingSubmissionRetry($Records) { $true } }
+    Restore-MissingSubmissions $manualState @{Entries=@($manualState.Tracks.one.Track)} $c
+    Assert ($manualState.Tracks.one.Stage -eq 'Eligible' -and -not $manualState.Tracks.one.Import -and $manualState.Tracks.one.PreviousSubmission.Import) 'Explicit restoration clears a deleted handoff while preserving its history'
+    # Resume the normal manual-recovery fixture without submitting another batch.
+    $manualState.Tracks.one.Import = $manualState.Tracks.one.PreviousSubmission.Import
+    Copy-Item -LiteralPath $manualState.Tracks.one.Output -Destination $manualState.Tracks.one.Import
+    Set-TrackStage $manualState.Tracks.one 'Unresolved'
+    Save-SyncState $manualState $c.Paths.StateFile
+    & $module { Remove-Item Function:Request-MissingSubmissionRetry }
+    $waits = & $module { $script:FixtureWaits }
+    Invoke-MusicSync DryRun $configPath
+    Invoke-MusicSync Reconcile $configPath
+    Assert ((& $module { $script:ManualPrompts }) -eq 1) 'DryRun and Reconcile never request manual import'
+    & $module { $script:ManualMode = 'Acknowledge' }
+    Invoke-MusicSync Start $configPath
+    $manualState = Read-SyncState $c.Paths.StateFile $c
+    Assert ((& $module { $script:ManualPrompts }) -eq 3 -and $manualState.Tracks.one.Stage -eq 'Unresolved') 'DONE without a managed copy prompts again rather than claiming success'
+    Assert ((& $module { $script:FixtureWaits }) -eq $waits) 'Resumed handoffs do not repeat the auto-import wait'
+    & $module { $script:ManualMode = 'Incomplete' }
+    Assert-Throws { Invoke-MusicSync Start $configPath } '*Manual-import media scan is incomplete*'
+    Assert (Test-Path -LiteralPath $manualState.Tracks.one.Import) 'Incomplete manual verification preserves submitted files'
+    Remove-Item -LiteralPath (Join-Path $c.AppleMusic.MediaFolder 'broken.m4a')
+    & $module { $script:ManualMode = 'Import' }
+    $scanReads = & $module { $script:FixtureScanReads }
+    Invoke-MusicSync Sync $configPath
+    Assert ((& $module { $script:FixtureScanReads }) -eq ($scanReads + 1)) 'Manual import verification performs no second full library scan'
+    $manualState = Read-SyncState $c.Paths.StateFile $c
+    Assert ($manualState.Tracks.one.Stage -eq 'Confirmed') 'Sync verifies and records a resumed manual import'
+    Assert (-not (Test-Path -LiteralPath $manualState.Tracks.one.Import) -and -not (Test-Path -LiteralPath $manualState.Tracks.one.Output)) 'Verified manual imports clean up only after managed-copy confirmation'
+    Assert ((& $module { $script:FixtureWaits }) -eq $waits) 'Manual recovery uses the existing submission without resubmitting'
+
+    Write-Host 'Readable import names, source folders, and legacy rename recovery'
+    $c = New-Fixture 'named-imports'; $state = New-SyncState $c; $counts = New-Counts
+    $track = New-Track 'named' 'Artist/Album/Disc 2/01 - Song.flac'
+    $source = Resolve-SourcePath $track.path $c
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($source)); New-Audio $source
+    $record = New-TrackRecord $track 'iPod'; $record.Output = Join-Path $c.Paths.Workspace 'output.m4a'
+    $converted = Convert-Track $source $record.Output $c; Assert $converted.Success 'Named-import conversion fixture'
+    $record.OutputHash = $converted.Hash; Set-TrackStage $record 'TranscodeComplete'; $state.Tracks.named = $record
+    Submit-ImportBatch @($record) $state $c $counts
+    $expected = Join-Path $c.AppleMusic.ImportFolder 'Artist/Album/Disc 2/01 - Song.m4a'
+    Assert ($record.Import -eq $expected -and (Test-Artifact $expected $record.OutputHash)) 'Submission preserves the source filename and artist/album/disc folder hierarchy'
+    $other = New-TrackRecord (New-Track 'collision' $track.path) 'iPod'
+    $other.Output = $record.Output; $other.OutputHash = $record.OutputHash; Set-TrackStage $other 'TranscodeComplete'; $state.Tracks.collision = $other
+    Submit-ImportBatch @($other) $state $c $counts
+    Assert ($other.Import -like '*01 - Song (2).m4a' -and (Test-Artifact $expected $record.OutputHash)) 'Name collisions use readable suffixes without overwriting files'
+    $legacy = Join-Path $c.AppleMusic.ImportFolder ('MusicSync-' + [Guid]::NewGuid().ToString('N') + '.m4a')
+    [IO.File]::Move($other.Import, $legacy); $other.Import = $legacy
+    Rename-LegacyImport $other $state $c
+    Assert ($other.Import -like '*Artist*Album*Disc 2*01 - Song (2).m4a' -and -not (Test-Path -LiteralPath $legacy)) 'Existing placeholder submissions are moved to readable source-relative paths'
+    $renameTarget = $other.Import
+    [IO.File]::Move($renameTarget, $legacy); $other.ImportRenameFrom = $legacy
+    Save-SyncState $state $c.Paths.StateFile
+    $reloaded = Read-SyncState $c.Paths.StateFile $c
+    Resolve-ImportRename $reloaded.Tracks.collision $c
+    Assert ($reloaded.Tracks.collision.Import -eq $legacy) 'Interrupted rename before the move recovers the original submission'
+    [IO.File]::Move($legacy, $renameTarget)
+    $reloaded = Read-SyncState $c.Paths.StateFile $c
+    Resolve-ImportRename $reloaded.Tracks.collision $c
+    Assert ($reloaded.Tracks.collision.Import -eq $renameTarget -and -not $reloaded.Tracks.collision.ContainsKey('ImportRenameFrom')) 'Interrupted rename after the move recovers the named submission'
+    $escape = New-TrackRecord (New-Track 'escape' '../outside.flac') 'iPod'
+    Assert-Throws { Get-NamedImportPath $escape $c } '*escapes*'
 
     Write-Host 'Partial import, delayed confirmation, and failed-worker isolation'
     $c = New-Fixture 'partial'
@@ -331,6 +523,13 @@ try {
     [IO.File]::AppendAllText($r2.Import, 'external change')
     Remove-OwnedArtifacts $r2 $state $c $counts
     Assert (Test-Path -LiteralPath $r2.Import) 'Changed leftover is never deleted'
+    $manualPrompts = & $module { $script:ManualPrompts }
+    Set-TrackStage $r2 'Unresolved'
+    Invoke-ManualImportRecovery $state $snapshot $c $counts
+    Assert ((& $module { $script:ManualPrompts }) -eq $manualPrompts) 'Changed import files are never offered for manual import'
+    $r2.Import = Join-Path $c.AppleMusic.ImportFolder 'consumed.m4a'
+    Invoke-ManualImportRecovery $state $snapshot $c $counts
+    Assert ((& $module { $script:ManualPrompts }) -eq $manualPrompts) 'Consumed handoffs are never offered for blind reimport'
     # A corrupt managed file must block missing-track conclusions.
     [IO.File]::WriteAllText((Join-Path $c.AppleMusic.MediaFolder 'broken.m4a'), 'broken')
     Assert (-not (Get-ManagedIndex $c).Complete) 'Incomplete scan fails closed'

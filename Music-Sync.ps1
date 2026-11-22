@@ -9,7 +9,7 @@ Use Help for the workflow guide, or specify a command to run it directly.
 Start creates/completes configuration and advances through matching, review and import.
 .PARAMETER Command
 Menu (default), Start (guided workflow), Help, Setup, DryRun, Reconcile, Review,
-Sync, or CheckDuplicates (standalone read-only Apple Music scan).
+Sync, Exclusions (saved skip list), or CheckDuplicates (standalone read-only Apple Music scan).
 .PARAMETER ConfigPath
 Account-restricted JSON configuration. Editable with examples in its _help section.
 .PARAMETER ApproveFirstImport
@@ -34,7 +34,7 @@ Show detailed stage, path, matching and timing diagnostics without importing.
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('Menu', 'Start', 'Help', 'Setup', 'Reconcile', 'DryRun', 'Sync', 'Review', 'CheckDuplicates')]
+    [ValidateSet('Menu', 'Start', 'Help', 'Setup', 'Reconcile', 'DryRun', 'Sync', 'Review', 'CheckDuplicates', 'Exclusions')]
     [string] $Command = 'Menu',
     [string] $ConfigPath = (Join-Path $env:LOCALAPPDATA 'Music-Sync/Music-Sync.Config.json'),
     [switch] $ApproveFirstImport,
@@ -46,6 +46,7 @@ if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion.Major -lt
 }
 $ErrorActionPreference = 'Stop'
 $verboseMode = $VerbosePreference -eq 'Continue'
+. (Join-Path $PSScriptRoot 'src/MusicSync.Console.ps1')
 try {
     if ([IO.Path]::GetExtension($ConfigPath) -ieq '.ps1') {
         $ConfigPath = [IO.Path]::ChangeExtension($ConfigPath, '.json')
@@ -86,8 +87,10 @@ try {
     }
 } catch {
     # Do not print PowerShell invocation context: it may include configuration secrets.
-    Write-Host ("Music-Sync stopped: " + $_.Exception.Message) -ForegroundColor Red
-    if ($Pause) { [void](Read-Host 'Press Enter to close') }
+    Write-SyncFailure $_.Exception.Message
+    if ($Pause) { [void](Read-Host 'Press Enter to continue') }
+    elseif ($Command -in @('Start','Sync') -and (Get-Command Wait-MusicSyncContinue -ErrorAction SilentlyContinue)) { Wait-MusicSyncContinue }
     exit 1
 }
-if ($Pause) { [void](Read-Host 'Press Enter to close') }
+if ($Pause) { [void](Read-Host 'Press Enter to continue') }
+elseif ($Command -in @('Start','Sync')) { Wait-MusicSyncContinue }

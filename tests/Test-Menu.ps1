@@ -38,6 +38,9 @@ try {
     $result = Invoke-MenuFixture @('D','0') -ConfigExists
     Assert ($result.Calls.Count -eq 1 -and $result.Calls[0].Command -eq 'CheckDuplicates' -and -not $result.Calls[0].ApproveFirstImport) 'Duplicate option dispatches only the separate read-only scan'
     Assert (@(Get-MusicSyncMenuOptions | Where-Object Command -eq 'CheckDuplicates').Count -eq 0) 'Duplicate check requires a configuration file'
+    $result = Invoke-MenuFixture @('E','0') -ConfigExists
+    Assert ($result.Calls.Count -eq 1 -and $result.Calls[0].Command -eq 'Exclusions') 'Excluded tracks submenu dispatches without enabling advanced actions'
+    Assert (@(Get-MusicSyncMenuOptions | Where-Object Command -eq 'Exclusions').Count -eq 0) 'Exclusion management requires a configuration file'
     $result = Invoke-MenuFixture @('invalid','H','0')
     Assert ($result.Calls.Count -eq 0) 'Help and invalid choices perform no workflow actions'
     Assert ($result.Transcript -match 'MUSIC-SYNC GUIDE' -and $result.Transcript -match 'Choose one of') 'Help and invalid choice feedback'

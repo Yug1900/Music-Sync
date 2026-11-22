@@ -16,7 +16,7 @@
     "Tools": "Executable names on PATH, or full paths. Example: C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe.",
     "Matching": "Track tags use Unicode NFC, trimmed/collapsed whitespace and case-insensitive comparison; default duration tolerance is 2 seconds. Playlist names always match exactly.",
     "Paths": "Windows environment variables such as %LOCALAPPDATA% are expanded in paths only. An empty Shortcut uses your Windows Desktop folder.",
-    "Processing": "CopyWorkers currently supports 1; TranscodeWorkers supports 1–8. ReserveGiB is additional to estimated batch needs. Report retention never expires recovery artifacts."
+    "Processing": "CopyWorkers currently supports 1; TranscodeWorkers and ScanWorkers support 1–8. ScanWorkers defaults to 4 for concurrent media probes. ReserveGiB is additional to estimated batch needs. Report retention never expires recovery artifacts."
   },
   "Navidrome": {
     "Url": "",
@@ -49,5 +49,5 @@
     "Reports": "%LOCALAPPDATA%\\Music-Sync\\reports",
     "Shortcut": ""
   },
-  "Processing": { "CopyWorkers": 1, "TranscodeWorkers": 2, "ReserveGiB": 2, "ReportRetentionDays": 30 }
+  "Processing": { "CopyWorkers": 1, "TranscodeWorkers": 2, "ScanWorkers": 4, "ReserveGiB": 2, "ReportRetentionDays": 30 }
 }

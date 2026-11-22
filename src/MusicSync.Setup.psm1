@@ -1,5 +1,6 @@
 #Requires -Version 7.0
 Set-StrictMode -Version 3.0
+. (Join-Path $PSScriptRoot 'MusicSync.Console.ps1')
 $ErrorActionPreference = 'Stop'
 
 function Read-SetupInput([string] $Prompt, [switch] $Secret) {
@@ -120,13 +121,19 @@ function Show-SetupInstruction([string] $Step) {
     Apple Devices' final Sync button will still be pressed manually.
 '@
     }
-    Write-Host ''
-    Write-Host $guides[$Step] -ForegroundColor Cyan
+    $lines = $guides[$Step].Trim() -split '\r?\n'
+    if ($Step -eq 'Mapping') {
+        Write-SyncSection 'Map your library paths'
+        foreach ($line in $lines) { Write-SyncText $line.Trim() }
+    } else {
+        Write-SyncSection $lines[0].Trim()
+        foreach ($line in $lines | Select-Object -Skip 1) { Write-SyncText $line.Trim() }
+    }
 }
 
 function Initialize-GuidedConfiguration([string] $ConfigPath, [string] $ScriptPath) {
     $ConfigPath = Get-FullPath $ConfigPath
-    Write-Host "`n  [1/5] Configuration" -ForegroundColor Cyan
+    Write-SyncStage 1 'Set up your library' 'Connect Navidrome, your source files and Apple Music.'
     if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
         Initialize-MusicSync -ConfigPath $ConfigPath -ScriptPath $ScriptPath -Quiet
         Write-Host 'Created your protected JSON configuration. Each step below explains what to prepare.'

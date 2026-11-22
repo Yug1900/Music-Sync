@@ -54,6 +54,8 @@ Review uncertain matches when prompted. Before the first live import, read the s
 
 After preparation, open Apple Devices, check the music selection and available capacity, and **press Sync manually**.
 
+If automatic import stalls, Start or Sync prepares readable copies under `Paths.Workspace/manual-import`, outside Apple Music's Media folder. Drag only the listed files from there into Apple Music, then type **`DONE`** in Music-Sync. Apple Music must copy them into its configured Media folder. Verification checks changed files against the run's existing index; it does not repeat the full library scan. Press Enter to leave the files pending. See [Apple's file-import guide](https://support.apple.com/en-gb/guide/music-windows/mus3081/windows).
+
 Opening the menu does not start the workflow. Actions return to the menu when finished, including after an error. Create/Edit config and advanced options appear according to whether a configuration exists. **H** opens the guide; **V** toggles diagnostics for the session.
 
 ## Configuration
@@ -96,6 +98,7 @@ Source, managed media, workspace, reports, and the state directory must be separ
 | Import wait | 240 seconds once per batch; configurable from 180–300 |
 | Duration matching tolerance | 2 seconds |
 | Copy / transcode workers | 1 / 2; transcode workers support 1–8 |
+| Media scan workers | 4; adjustable from 1–8 in Edit config → Advanced |
 | Additional free-space reserve | 2 GiB |
 | Normal report retention | 30 days |
 
@@ -115,6 +118,7 @@ Run commands from PowerShell 7:
 | `./Music-Sync.ps1 Review` | Review uncertain candidates in the terminal and persist explicit selections. |
 | `./Music-Sync.ps1 Sync` | Run the direct live workflow using existing settings. |
 | `./Music-Sync.ps1 CheckDuplicates` | Run the separate, report-only duplicate scan. |
+| `./Music-Sync.ps1 Exclusions` | Manage saved track exclusions without connecting to Navidrome or scanning music. |
 | `./Music-Sync.ps1 Help` | Show the workflow guide. |
 | `./Music-Sync.ps1 -?` | Show PowerShell parameter help. |
 
@@ -138,13 +142,17 @@ Use `-ConfigPath 'C:\path\Music-Sync.Config.json'` with a command to select anot
 
 ## Existing music and import verification
 
-Each run captures the playlist once and uses that snapshot throughout matching, review, and import. Repeated playlist entries are processed once per Navidrome ID. Only tracks in the current playlist are eligible for new work; earlier pending submissions are still checked even if they have left it.
+Each run captures the playlist once and uses that snapshot throughout matching, review, and import. Repeated playlist entries are processed once per Navidrome ID. Only tracks in the current playlist are eligible for new work; earlier pending submissions are still checked even if they have left it. Previously confirmed tracks in the playlist are checked against the complete managed-media scan. If a destination file has disappeared, another matching file is reconciled first; otherwise the track becomes eligible for restoration. Ambiguous matches and remaining import-folder files block automatic restoration.
 
 The managed-media scan excludes the import folder. Matching uses artist, album, title, and duration, with Unicode NFC normalization, whitespace cleanup, and case-insensitive tags by default. Ordered artist lists separated by semicolons or commas are normalized consistently. Conflicting available track/disc numbers or numeric filename prefixes reject a candidate; both `16 - Song` and `1-16 Song` numbering are understood. Apple-renamed text filenames do not have to match exactly.
+
+Media probing runs across `Processing.ScanWorkers` workers (default 4, including older configurations without this setting). Folder traversal still excludes the import tree and reparse points. Failed probes or missing worker results make the index incomplete and block import decisions. Use one worker if parallel reads overload a slow drive.
 
 Missing identifying metadata, multiple plausible files, or matching titles/durations with different artist/album tags require review. Review shows candidate metadata and paths; accept a candidate only if it is the same recording. Skipped or unresolved cases remain blocked while safe tracks proceed. Unreadable audio or reparse points make a managed-media index incomplete and block reconciliation/import.
 
 For a submitted track, positive confirmation requires exactly one plausible managed-media match. A unique SHA-256 match to the validated submitted ALAC can also establish its managed copy when API artist/album labels differ. Multiple identical managed copies remain ambiguous. **A file disappearing from the import folder is not proof of import.**
+
+Submitted ALACs use the source filename with an `.m4a` extension and preserve folders relative to `Source.Root`, including artist, album, and disc folders. For example, `Artist/Album/Disc 2/01 - Song.flac` becomes `Artist/Album/Disc 2/01 - Song.m4a` inside the import folder. Existing names are never overwritten; collisions get a readable suffix such as ` (2)`. The manual fallback prepares named copies outside managed media, including for submissions from older runs. Apple Music controls the final organization of its managed copies.
 
 This is filesystem verification of local managed media, not an inspection of Apple Music's internal database or a verification of iPod contents. Cloud-only tracks and files stored outside the configured media folder cannot be matched by this scan.
 
@@ -166,11 +174,24 @@ These are candidates for manual review in Apple Music, not proof of identical au
 
 The scan does not launch Apple Music, import/delete music, or read/change sync state. Duplicate reports do not expire automatically.
 
+## Exclude failed tracks
+
+Choose **E — Excluded tracks** in the main menu to view the saved skip list. The submenu lets you add failed tracks, restore selected tracks, or restore all tracks. Select songs by their displayed numbers, separated by commas or spaces (for example `1,3`); **A** selects all and Enter goes back. Changes save immediately.
+
+At the end of an interactive Start or Sync run, you can also select failed tracks to exclude before the final summary. Excluded tracks are skipped during future previews, copying, conversion and submission, until you restore them. Their failure reasons and recovery files remain available. Restoring a track makes it eligible for the next run; it does not start an import immediately.
+
+Exclusions are saved by Navidrome track ID in the configured state file and apply across playlists using that state. They do not delete songs or files. Outstanding imports retain their verification/recovery flow and cannot be added to this skip list. DryRun remains read-only; only failures saved by Start or Sync are available in the submenu.
+
 ## Read the run summary
+
+The final summary shows **Status** (Success, Failed, Needs attention, or Preview ready) and current-playlist totals for **Success**, **Failed**, **Needs review**, **Pending**, and **Excluded**. Each unique track is counted once; Success means its managed Apple Music copy is confirmed, including music already present. A submitted or converted file alone is still Pending. Excluded tracks are counted separately from failures and pending work. Detailed stage counters and exclusions remain in the saved reports.
+
+Press **Enter to continue** after an interactive action, including failures. Direct Start and Sync commands also pause at the end. Redirected input skips this automatic pause; `-Pause` still requests an explicit pause.
 
 | Counter | Meaning |
 | --- | --- |
-| `AlreadyConfirmed` | Current-playlist tracks recorded as confirmed before this run's reconciliation. |
+| `AlreadyConfirmed` | Current-playlist tracks previously confirmed whose destination files remain in the managed-media scan. |
+| `MissingConfirmed` | Previously confirmed current-playlist tracks whose recorded destinations are absent; these are checked for other matches before restoration. |
 | `Reconciled` | Tracks newly confirmed against managed media during this run; these can include old submissions. |
 | `Selected` | Tracks selected for processing, or eligible tracks in a dry run. Selection does not mean import success. |
 | `CopiesCompleted` / `CopiesReused` | FLACs copied into the workspace or reused from verified recovery artifacts. |
@@ -204,7 +225,11 @@ An already-relative API path needs an empty prefix; `/music/...` needs the corre
 
 ### Fewer matches than expected
 
-Check `AlreadyConfirmed` as well as `Reconciled`; earlier confirmations are skipped rather than counted as new matches. Confirm the active media root and inspect a track's real file location in Apple Music. Different album editions or artist credits may need terminal review. Files elsewhere and cloud-only tracks are not covered by the configured folder scan.
+Check `AlreadyConfirmed` as well as `Reconciled`; earlier confirmations with existing destination files are skipped rather than counted as new matches. Confirm the active media root and inspect a track's real file location in Apple Music. Different album editions or artist credits may need terminal review. Files elsewhere and cloud-only tracks are not covered by the configured folder scan.
+
+### Songs deleted from Apple Music
+
+If you also deleted their managed-media files, run `DryRun` to preview restoration. Tracks still in the Navidrome playlist appear under `MissingConfirmed` and, if no other match or pending import exists and their sources are available, `Selected`. Run Start to restore them. The preview leaves saved state unchanged; there is no need to delete the manifest. Removing only Apple Music's library entry while keeping the file cannot be detected by the filesystem scan.
 
 ### Decoded duration differs from the source header
 
@@ -212,7 +237,15 @@ The FLAC's declared duration and fully decoded audio disagree. A matching copy h
 
 ### Import still pending or workspace retained
 
-The batch waits once, four minutes by default. Delayed or ambiguous imports remain unresolved for later checks. Inspect Apple Music and the report, then rerun with the same state. An uncertain handoff is never automatically resubmitted. Retained workspace files are recovery evidence, not a reason to erase the journal.
+The batch waits once, four minutes by default. Press **Enter** during this wait to skip the remaining time and verify imports immediately. If intact submitted files remain without a managed match, Start and Sync pause for manual import and show their names and folders. Import only the listed files in Apple Music, wait for them to appear, and type `DONE` to verify. If verification still finds them pending, you can check again or press Enter to stop. Resuming with Start or Sync offers those existing submissions without another automatic-import wait or resubmission. Missing, changed, or ambiguous files remain unresolved for investigation. Retained workspace files are recovery evidence, not a reason to erase the journal.
+
+Manual imports must come from the displayed workspace folder, outside Media. Importing directly from the automatic-import folder can leave Apple Music referencing files inside the excluded folder, so the managed-copy scan cannot confirm them. Import verification watches managed-media changes and probes only changed files and newly moved directories, reusing the initial index. If change tracking overflows, verification stops and asks for a fresh Start rather than reporting success from incomplete evidence.
+
+If you deleted previously unconfirmed songs and their submission files are gone, Start/Sync offers `RESTORE` for current-playlist tracks with intact retained outputs and no matching candidates. This explicit choice preserves the old submission in the journal and permits a new handoff. Enter leaves them unresolved. Uncertain handoffs are never silently retried.
+
+### Album tile has no artwork
+
+Check an imported song's Properties → Artwork in Apple Music. If the cover appears there, it survived import even if the album tile is blank. Conversions embed JPEG artwork at quality 2, matching `alac-library-tools`; tests verify that additional metadata preserves the cover bytes. Album thumbnails are managed by Apple Music and are not validated by the filesystem scan.
 
 ### Not enough disk space
 
@@ -225,12 +258,12 @@ Storage checks include source copies, the actual 16-bit/44.1 kHz target, metadat
 - **Conversion rules:** reliably identified 16/24-bit mono or stereo FLAC is supported. Sixteen-bit input uses no dithering; 24-bit input uses triangular dithering. Unsupported/unknown bit depths and other channel layouts are reported without a fallback or silent downmix. ALAC is lossless, but resampling or reducing the source bit depth changes the original high-resolution signal.
 - **Metadata:** standard Apple tags and artwork are retained. Additional FLAC text tags, including MusicBrainz IDs, ReplayGain, and custom URLs, are preserved as iTunes freeform fields and validated. Metadata that cannot be preserved causes a reported failure.
 - **Recovery:** validated completed stages are reused after interruption. Partial outputs are never submitted. State is atomically replaced with a `.bak` backup and bounded retries for transient reader locks. A missing/corrupt primary state file never silently becomes an empty manifest.
-- **Import handoff:** unique filenames and no-overwrite operations prevent collisions. Cross-volume transfers stage on the destination volume in a sibling `.Music-Sync-staging` directory outside managed media before the import-folder handoff. Interrupted staging files may need inspection and are never treated as imported.
+- **Import handoff:** source-relative folders, readable filenames, collision suffixes, and no-overwrite operations preserve existing files. Cross-volume transfers stage on the destination volume in a sibling `.Music-Sync-staging` directory outside managed media before the import-folder handoff. Interrupted staging files may need inspection and are never treated as imported.
 - **Cleanup:** only positively confirmed, owned artifacts are eligible. Import leftovers require validated managed-copy behavior. Unconfirmed/ambiguous imports stay available; recovery artifacts never expire automatically. Normal named run reports expire according to retention; duplicate reports remain until removed manually.
 - **Credentials:** the JSON password is readable text protected by Windows account ACLs, not encryption. Setup/runtime check those permissions. Use a dedicated account and keep real configuration out of Git. Requests post salted Subsonic authentication tokens rather than placing credentials in URLs. HTTPS is required unless `AllowHttp` is explicitly enabled; redirects are rejected. Other proxy/SSO authentication schemes are not implemented.
 - **Local records:** state and reports contain library metadata and paths, with credentials omitted/redacted. Protect them along with your configuration and backups.
 
-Confirmed tracks remain append-only, even if their source changes, they leave the playlist, or their confirmed destination file disappears. Changing servers or Apple Music destination paths requires explicit state migration/reconciliation. Preserve the old journal, backup, and recovery artifacts; do not repoint a confirmed manifest at another library or delete state to force retries.
+Existing confirmed files remain untouched if their source changes or they leave the playlist. Deleted destination files can be restored while their tracks remain in the current playlist, after a complete scan and matching checks. Changing servers or Apple Music destination paths requires explicit state migration/reconciliation. Preserve the old journal, backup, and recovery artifacts; do not repoint a confirmed manifest at another library or delete state to force retries.
 
 ## Development and tests
 

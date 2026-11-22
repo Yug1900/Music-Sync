@@ -25,7 +25,9 @@ jobs:
           }
           ./tests/Run-Tests.ps1
           ./tests/Test-Menu.ps1
+          ./tests/Test-Console.ps1
           ./tests/Test-Setup.ps1
           ./tests/Test-Diagnostics.ps1
           ./tests/Test-Settings.ps1
           ./tests/Test-Duplicates.ps1
+          ./tests/Test-Exclusions.ps1

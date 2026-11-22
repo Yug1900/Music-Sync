@@ -69,17 +69,30 @@ try {
     $counts = @{ Warnings = @(); Cleanup = 'Not attempted' }
     Set-MusicSyncDiagnostics -Enabled $false -Config $config
     $summary = Write-RunReport 'DryRun' $state $config $counts 6>&1 | Out-String
+    Assert ($summary -match 'Status: Failed' -and $summary -match 'Success\s+0\s+Failed\s+12' -and $summary -match 'Needs review\s+0\s+Pending\s+0') 'Readable results count failed source checks even without processing counters'
     Assert ($summary -match '12 track\(s\)' -and $summary -match '7 more track details') 'Normal summary groups repeated failures and limits track rows'
     Assert (([regex]::Matches($summary,'\[Failed\]')).Count -eq 5) 'Console shows at most five track details'
     Assert ($summary -match 'Example Navidrome path:' -and $summary -match 'Check Source.ApiPathPrefix') 'Mapping summary points to a real API path and the setting to check'
     $report = Get-ChildItem -LiteralPath $config.Paths.Reports -Filter '*.json' | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json -AsHashtable
     Assert ($report.Tracks.Count -eq 12 -and $report.Tracks[0].Contains('ApiPath') -and $report.Contains('SourceMapping')) 'Machine-readable report retains every failed track and mapping evidence'
+    Assert ($report.Result.Status -eq 'Failed' -and $report.Result.Failed -eq 12) 'Saved result matches the readable console stats'
     Assert (@($report.Tracks | Where-Object Title -eq '[REDACTED]').Count -eq 1) 'Redaction of quoted strings preserves valid JSON structure'
     $full = Get-ChildItem -LiteralPath $config.Paths.Reports -Filter '*.txt' | Select-Object -First 1 | Get-Content -Raw
     Assert (([regex]::Matches($full,'\[Failed\]')).Count -eq 12 -and $full -match 'API path:') 'Text report retains full details in normal mode'
     Set-MusicSyncDiagnostics -Enabled $true -Config $config
     $expanded = Write-RunReport 'DryRun' $state $config $counts 6>&1 | Out-String
     Assert (([regex]::Matches($expanded,'\[Failed\]')).Count -eq 12) 'Verbose console can show all per-track results'
+
+    Set-TrackStage $state.Tracks.track1 'Confirmed'
+    Set-TrackStage $state.Tracks.track2 'Unresolved'
+    Set-TrackStage $state.Tracks.track3 'Ambiguous'
+    $state.LastSnapshot.Entries = @($state.Tracks.track1.Track, $state.Tracks.track1.Track, $state.Tracks.track2.Track, $state.Tracks.track3.Track)
+    $result = Get-RunResult 'Start' $state
+    Assert ($result.Status -eq 'Needs attention' -and $result.Total -eq 3 -and $result.Success -eq 1 -and $result.Failed -eq 0 -and $result.NeedsReview -eq 1 -and $result.Pending -eq 1) 'Partial results count each current-playlist track once and exclude historical failures'
+    $state.LastSnapshot.Entries = @($state.Tracks.track1.Track)
+    Assert ((Get-RunResult 'Sync' $state).Status -eq 'Success') 'Already confirmed music yields success without a new submission'
+    Assert ((Get-RunResult 'Sync' $state 'Verification stopped').Status -eq 'Failed') 'A fatal run cannot report success even when all track records are confirmed'
+    Assert ((Get-RunResult 'Start' (New-SyncState $config) 'Snapshot unavailable').Total -eq 0) 'Failure before a snapshot reports zero known tracks'
 
     # Verify explicit diagnostics reach a real thread-job conversion and remain stream-separated.
     $config.Source.Root = Join-Path $root 'source'; $config.Processing.ReserveGiB = 0

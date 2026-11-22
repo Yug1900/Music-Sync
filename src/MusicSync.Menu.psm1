@@ -1,5 +1,6 @@
 #Requires -Version 7.0
 Set-StrictMode -Version 3.0
+. (Join-Path $PSScriptRoot 'MusicSync.Console.ps1')
 
 function Read-MusicSyncInput([string] $Prompt) {
     if ([Console]::IsInputRedirected) {
@@ -7,6 +8,15 @@ function Read-MusicSyncInput([string] $Prompt) {
         return [Console]::ReadLine()
     }
     Read-Host $Prompt
+}
+
+function Wait-MusicSyncContinue {
+    # Keep direct commands usable in scripts with redirected standard input.
+    if (-not [Console]::IsInputRedirected) {
+        Write-Host ''
+        Write-SyncRule
+        [void](Read-MusicSyncInput '  Press Enter to continue')
+    }
 }
 
 function Get-MusicSyncMenuOptions([bool] $ConfigExists = $false, [bool] $Advanced = $false, [bool] $VerboseMode = $false) {
@@ -26,6 +36,7 @@ function Get-MusicSyncMenuOptions([bool] $ConfigExists = $false, [bool] $Advance
         @{ Key = '8'; Command = 'Shortcut'; Group = 'TOOLS'; Title = 'Desktop shortcut'; Description = 'Install a one-click Sync launcher.' }
         }
         if ($ConfigExists) {
+        @{ Key = 'E'; Command = 'Exclusions'; Group = 'TOOLS'; Title = 'Excluded tracks'; Description = 'Skip failed tracks or restore excluded songs.' }
         @{ Key = 'D'; Command = 'CheckDuplicates'; Group = 'TOOLS'; Title = 'Check for duplicates'; Description = 'Scan Apple Music separately; report only.' }
         @{ Key = 'A'; Command = 'Advanced'; Group = 'TOOLS'; Title = $(if ($Advanced) { 'Hide advanced' } else { 'Advanced actions' }); Description = 'Run individual steps or install a shortcut.' }
         }
@@ -37,7 +48,7 @@ function Get-MusicSyncMenuOptions([bool] $ConfigExists = $false, [bool] $Advance
 }
 
 function Show-MusicSyncHelp {
-    Write-Host @'
+    $guide = @'
 
 MUSIC-SYNC GUIDE
 
@@ -46,7 +57,8 @@ Choose S - Start:
   Missing configuration is created and completed with guided prompts. Existing
   settings are reused. Apple Music's copy setting must be confirmed in setup.
   The run advances automatically, using one fixed playlist snapshot throughout.
-  Only uncertain matches and first-live-import approval require a decision.
+  Uncertain matches and first-live-import approval require a decision. The final
+  summary shows readable results; press Enter to continue when finished.
   Type IMPORT at that approval prompt to submit real music for the first time.
   Check capacity/selection in Apple Devices, then press Sync manually.
 
@@ -70,11 +82,18 @@ Configuration:
 What live Sync does:
   Snapshot the playlist once; skip confirmed music; copy eligible FLACs locally;
   convert supported 16/24-bit audio to 16-bit/44.1 kHz ALAC with metadata/artwork;
-  submit successful conversions as a batch; wait once (four minutes by default);
+  submit successful conversions as a batch; wait once (four minutes by default,
+  or press Enter to skip the remaining wait and verify immediately);
   verify every import against managed media before recording success/cleanup.
+  Import files keep source filenames and artist/album/disc folders. If automatic
+  import stalls, import the listed files yourself and type DONE to verify, or
+  press Enter to leave them pending. Start/Sync resumes existing pending files.
   Apple Devices sync is always manual. Device capacity is not checked here.
 
 Recovery and review:
+  E - Excluded tracks opens the saved skip list. Add selected failed tracks,
+  restore selected songs, or restore all. Changes apply to future runs. Failed
+  tracks can also be excluded at the end of Start/Sync. No music is deleted.
   Unconfirmed imports and their recovery artifacts stay available. A later run
   checks delayed imports without automatically resubmitting uncertain handoffs.
   Leave skipped review candidates unresolved. Do not delete state to force a
@@ -98,6 +117,7 @@ Direct command equivalents (PowerShell 7):
   ./Music-Sync.ps1 Reconcile                 # Save existing matches
   ./Music-Sync.ps1 Review                    # Review candidates in terminal
   ./Music-Sync.ps1 CheckDuplicates           # Standalone Apple Music scan
+  ./Music-Sync.ps1 Exclusions                # Manage the saved track skip list
   ./Music-Sync.ps1 Sync                      # Normal live run
   ./Music-Sync.ps1 Sync -ApproveFirstImport  # Explicit first live import
   ./Music-Sync.ps1 Setup -InstallShortcut   # Install guided-Start shortcut
@@ -113,6 +133,12 @@ another action. Ctrl+C stops the current operation; journal recovery applies.
 Menu V toggles verbose output for this session. Passwords and authentication
 tokens are omitted. Full per-track reports are saved in either mode.
 '@
+    Write-SyncHeader 'Music-Sync guide' 'From your Navidrome playlist to your iPod.' 'MUSIC-SYNC GUIDE'
+    foreach ($line in ($guide.Trim() -split '\r?\n' | Select-Object -Skip 1)) {
+        if (-not $line.Trim()) { continue }
+        if ($line -notmatch '^\s' -and $line.TrimEnd().EndsWith(':')) { Write-SyncSection $line.TrimEnd(':') }
+        else { Write-SyncText $line.Trim() }
+    }
 }
 
 function Show-MusicSyncMenu {
@@ -126,27 +152,22 @@ function Show-MusicSyncMenu {
     while ($true) {
         $exists = Test-Path -LiteralPath $ConfigPath -PathType Leaf
         $options = Get-MusicSyncMenuOptions -ConfigExists $exists -Advanced $advanced -VerboseMode $VerboseMode
-        Write-Host ''
-        Write-Host '  █▀▄▀█ █ █ █▀ █ █▀▀   █▀ █▄█ █▄ █ █▀▀' -ForegroundColor Cyan
-        Write-Host '  █ ▀ █ █▄█ ▄█ █ █▄▄   ▄█  █  █ ▀█ █▄▄' -ForegroundColor Cyan
-        Write-Host ''
-        Write-Host '  Navidrome  ->  Apple Music  ->  iPod' -ForegroundColor White
-        Write-Host '  Prepare your music here. Sync the iPod in Apple Devices.' -ForegroundColor DarkGray
-        Write-Host ''
-        Write-Host '  Start walks through the timeline. Pauses only for decisions.' -ForegroundColor Yellow
-        Write-Host ('  Configuration: ' + $(if ($exists) { 'found; checked when you Start' } else { 'not created yet' })) -ForegroundColor DarkGray
+        Write-SyncHeader 'Your music. Ready to go.' 'Navidrome  >  Apple Music  >  iPod'
+        Write-SyncText $(if ($exists) { 'Configuration saved. Start checks connections and folders.' } else { 'Welcome. Start will guide you through setup and your first import.' })
         $group = ''
         foreach ($option in $options) {
             if ($option.Group -ne $group) {
                 $group = $option.Group
-                Write-Host "`n  $group" -ForegroundColor DarkGray
+                Write-SyncSection $group
             }
-            Write-Host ('  [{0}] {1,-22}' -f $option.Key, $option.Title) -ForegroundColor Cyan -NoNewline
-            Write-Host $option.Description
+            # Utility shortcuts are self-explanatory; keep the home screen short.
+            $description = if ($option.Command -in @('Start','Configure','EditConfig','DryRun','Reconcile','Review','Sync','FirstImport','CheckDuplicates')) { $option.Description } else { '' }
+            Write-SyncOption $option.Key $option.Title $description -Primary:($option.Command -eq 'Start')
         }
         Write-Host ''
-        Write-Host '  Configuration' -ForegroundColor DarkGray
-        Write-Host "  $ConfigPath" -ForegroundColor DarkGray
+        Write-SyncRule
+        Write-SyncText 'Sync your iPod manually in Apple Devices after preparation.'
+        Write-SyncText ('Config: ' + $ConfigPath) DarkGray
         $choice = Read-MusicSyncInput "`n  Choose an option (0 to exit)"
         # End-of-input must not spin forever when stdin has been closed.
         if ($null -eq $choice) { return }
@@ -181,10 +202,10 @@ function Show-MusicSyncMenu {
         try { & $ExecuteAction $request }
         catch {
             # The action layer sanitizes diagnostic text before returning it to the menu.
-            Write-Host ("Action stopped: " + $_.Exception.Message) -ForegroundColor Red
-            Write-Host 'You can edit configuration or choose another action.'
+            Write-SyncFailure $_.Exception.Message
         }
+        Wait-MusicSyncContinue
     }
 }
 
-Export-ModuleMember -Function Get-MusicSyncMenuOptions, Show-MusicSyncHelp, Show-MusicSyncMenu
+Export-ModuleMember -Function Get-MusicSyncMenuOptions, Show-MusicSyncHelp, Show-MusicSyncMenu, Wait-MusicSyncContinue
