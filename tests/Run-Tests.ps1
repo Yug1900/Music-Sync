@@ -36,6 +36,7 @@ function New-Audio([string] $Path, [int] $Bits = 16, [switch] $Artwork, [int] $R
     if ($RichTags) {
         $args += @('-metadata','lastfm_url=https://fixture.invalid/song','-metadata','musicbrainz_trackid=fixture-id',
             '-metadata','replaygain_track_gain=-9.00 dB','-metadata',"lyrics=First line`nCafé 日本語",
+            '-metadata','artist=RÜFÜS','-metadata','artists=RÜFÜS;Hans Zimmer',
             '-metadata','album_artist=Album Artist','-metadata','mood=Carefree',
             '-metadata','track=01/12','-metadata','disc=01/02')
     }
@@ -123,12 +124,21 @@ try {
     $referenceCover = Join-Path $c.Paths.Workspace 'reference-cover.jpg'
     $referenceArt = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-y','-i',$copy,'-map','0:v:0','-c:v','mjpeg','-q:v','2','-frames:v','1',$referenceCover)
     Assert ($referenceArt.ExitCode -eq 0 -and (Get-FileHash -LiteralPath $referenceCover).Hash -ceq $coverBefore) 'Artwork matches the JPEG quality used by alac-library-tools'
-    foreach ($key in @('lastfm_url','musicbrainz_trackid','replaygain_track_gain','lyrics','album_artist','mood','track','disc')) {
+    foreach ($key in @('artist','artists','lastfm_url','musicbrainz_trackid','replaygain_track_gain','lyrics','album_artist','mood','track','disc')) {
         Assert ($outInfo.Tags[$key] -ceq $info.Tags[$key]) "Preserved rich FLAC metadata: $key"
     }
+    $hiddenTags = @{}; foreach ($key in $outInfo.Tags.Keys) { if ($key -ne 'artists') { $hiddenTags[$key] = $outInfo.Tags[$key] } }
+    Assert (Test-PreservedMetadataTag 'artists' $info.Tags.artists $hiddenTags $output) 'Freeform artists is verified when probe hides it'
+    Assert (-not (Test-PreservedMetadataTag 'artists' 'altered' $hiddenTags $output)) 'Changed artists is rejected'
+    $noArtists = Join-Path $c.Paths.Workspace 'no-artists.m4a'
+    $noTagsResult = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-y','-i',$copy,'-map','0:a:0','-map_metadata','-1','-c:a','alac',$noArtists)
+    Assert ($noTagsResult.ExitCode -eq 0) 'Generated output with no artists field'
+    Assert (-not (Test-PreservedMetadataTag 'artists' $info.Tags.artists @{} $noArtists)) 'Missing artists is rejected'
+    $changedSource = $info.Clone(); $changedSource.Tags = $info.Tags.Clone(); $changedSource.Tags.artists = 'altered'
+    Assert-Throws { Assert-ConvertedMedia $changedSource $output $c } '*Metadata could not be preserved in M4A: artists*'
     $audioBefore = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-i',$output,'-map','0:a:0','-f','hash','-hash','sha256','-')
     $extraTags = [Collections.Generic.Dictionary[string,string]]::new(); $extraTags.Add('extra_fixture','additional value')
-    [MusicSync.Mp4Metadata]::Append($output, $extraTags)
+    [MusicSync.Mp4MetadataV2]::Append($output, $extraTags)
     $artResult = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-y','-i',$output,'-map','0:v:0','-c','copy',$cover)
     Assert ($artResult.ExitCode -eq 0 -and (Get-FileHash -LiteralPath $cover).Hash -ceq $coverBefore) 'Appending custom metadata preserves the exact embedded artwork bytes'
     $audioAfter = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-i',$output,'-map','0:a:0','-f','hash','-hash','sha256','-')
@@ -137,7 +147,7 @@ try {
     $remux = Invoke-Tool $c.Tools.FFmpeg @('-v','error','-y','-i',$output,'-c','copy','-movflags','+faststart',$frontMoov)
     Assert ($remux.ExitCode -eq 0) 'Generated unsupported front-moov layout'
     $frontHash = (Get-FileHash -LiteralPath $frontMoov).Hash
-    Assert-Throws { [MusicSync.Mp4Metadata]::Append($frontMoov, $extraTags) } '*trailing*'
+    Assert-Throws { [MusicSync.Mp4MetadataV2]::Append($frontMoov, $extraTags) } '*trailing*'
     Assert ((Get-FileHash -LiteralPath $frontMoov).Hash -ceq $frontHash) 'Unsupported layouts are rejected before modifying any bytes'
     $storageRecord = New-TrackRecord (New-Track) 'iPod'; $storageRecord.Source = $source; $storageRecord.Track.duration = 3600
     $storage = Get-BatchStorageEstimate @($storageRecord)

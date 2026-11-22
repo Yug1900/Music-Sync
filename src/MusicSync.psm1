@@ -6,7 +6,7 @@ $script:ModuleFile = $PSCommandPath
 $script:DiagnosticsEnabled = $false
 $script:DiagnosticsConfig = $null
 $script:DiagnosticClock = [Diagnostics.Stopwatch]::new()
-if (-not ('MusicSync.Mp4Metadata' -as [type])) {
+if (-not ('MusicSync.Mp4MetadataV2' -as [type])) {
     Add-Type -Path (Join-Path $PSScriptRoot 'Mp4Metadata.cs')
 }
 if (-not ('MusicSync.MediaChangeTracker' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'MediaChangeTracker.cs') }
@@ -702,6 +702,15 @@ function Assert-Decodable([string] $Path, [hashtable] $Config, [double] $Expecte
     }
 }
 
+function Test-PreservedMetadataTag([string] $Key, [string] $Expected, [hashtable] $Tags, [string] $Path) {
+    if ($Tags.ContainsKey($Key) -and $Tags[$Key] -ceq $Expected) { return $true }
+    # Some ffprobe versions do not expose the iTunes freeform artists field.
+    if ($Key -eq 'artists') {
+        return [MusicSync.Mp4MetadataV2]::ReadFreeform($Path, $Key) -ceq $Expected
+    }
+    return $false
+}
+
 function Assert-ConvertedMedia([hashtable] $Source, [string] $Path, [hashtable] $Config) {
     $output = Get-MediaInfo $Path $Config
     if ($output.Codec -ne 'alac' -or $output.Bits -ne 16 -or $output.Rate -ne 44100 -or $output.Channels -ne $Source.Channels) {
@@ -711,7 +720,7 @@ function Assert-ConvertedMedia([hashtable] $Source, [string] $Path, [hashtable] 
     foreach ($key in $Source.Tags.Keys) {
         # Container/encoder housekeeping is rewritten by FFmpeg, not musical metadata.
         if ($key -in @('encoder','major_brand','minor_version','compatible_brands','vendor','vendor_id')) { continue }
-        if (-not $output.Tags.ContainsKey($key) -or $output.Tags[$key] -cne $Source.Tags[$key]) {
+        if (-not (Test-PreservedMetadataTag $key $Source.Tags[$key] $output.Tags $Path)) {
             throw "Metadata could not be preserved in M4A: $key"
         }
     }
@@ -731,7 +740,7 @@ function Complete-Mp4Metadata([hashtable] $Source, [string] $Path, [hashtable] $
     }
     if ($missing.Count) {
         Write-SyncDiagnostic "[metadata] Preserving $($missing.Count) additional FLAC tags as iTunes freeform fields" $Config
-        [MusicSync.Mp4Metadata]::Append($Path, $missing)
+        [MusicSync.Mp4MetadataV2]::Append($Path, $missing)
     }
 }
 

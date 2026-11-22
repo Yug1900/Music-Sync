@@ -7,7 +7,7 @@ namespace MusicSync
 {
     // Only edits our unpublished FFmpeg output: its moov must follow all media.
     // Appending to the existing iTunes ilst preserves standard tags and artwork.
-    public static class Mp4Metadata
+    public static class Mp4MetadataV2
     {
         private const int MaxMetadataBytes = 64 * 1024 * 1024;
 
@@ -76,6 +76,60 @@ namespace MusicSync
             if (data) Write32(payload, 0, 1); // UTF-8 data type; locale is zero.
             Buffer.BlockCopy(text, 0, payload, data ? 8 : 4, text.Length);
             return Box(type, payload);
+        }
+
+        // Read the exact iTunes freeform value when a probe does not expose it.
+        public static string ReadFreeform(string path, string key)
+        {
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var header = new byte[8];
+                while (file.Position < file.Length)
+                {
+                    long offset = file.Position;
+                    ReadAll(file, header);
+                    ulong size = Read32(header, 0);
+                    string type = Encoding.ASCII.GetString(header, 4, 4);
+                    int headerSize = 8;
+                    if (size == 1) { ReadAll(file, header); headerSize = 16; size = ((ulong)Read32(header, 0) << 32) | Read32(header, 4); }
+                    else if (size == 0) size = (ulong)(file.Length - offset);
+                    if (size < (ulong)headerSize || size > (ulong)(file.Length - offset)) throw new InvalidDataException("Invalid MP4 top-level size.");
+                    if (type == "moov")
+                    {
+                        if (headerSize != 8 || size > MaxMetadataBytes) throw new InvalidDataException("Unsupported MP4 moov atom.");
+                        var moov = new byte[(int)size]; file.Position = offset; ReadAll(file, moov);
+                        var udta = FindChild(moov, 8, moov.Length, "udta");
+                        var meta = FindChild(moov, udta.Offset + 8, udta.End, "meta");
+                        var ilst = FindChild(moov, meta.Offset + 12, meta.End, "ilst");
+                        string result = null;
+                        for (int pos = ilst.Offset + 8; pos < ilst.End;)
+                        {
+                            if (ilst.End - pos < 8) throw new InvalidDataException("Invalid MP4 metadata entry.");
+                            uint entrySize = Read32(moov, pos);
+                            if (entrySize < 8 || entrySize > ilst.End - pos) throw new InvalidDataException("Invalid MP4 metadata entry size.");
+                            int end = pos + (int)entrySize;
+                            if (Encoding.ASCII.GetString(moov, pos + 4, 4) == "----")
+                            {
+                                var mean = FindChild(moov, pos + 8, end, "mean");
+                                var name = FindChild(moov, pos + 8, end, "name");
+                                var data = FindChild(moov, pos + 8, end, "data");
+                                if (mean.Size < 12 || name.Size < 12 || data.Size < 16) throw new InvalidDataException("Invalid freeform metadata.");
+                                var utf8 = new UTF8Encoding(false, true);
+                                if (utf8.GetString(moov, mean.Offset + 12, mean.Size - 12) == "com.apple.iTunes" &&
+                                    utf8.GetString(moov, name.Offset + 12, name.Size - 12) == key)
+                                {
+                                    if (result != null || Read32(moov, data.Offset + 8) != 1) throw new InvalidDataException("Ambiguous or non-text freeform metadata.");
+                                    result = utf8.GetString(moov, data.Offset + 16, data.Size - 16);
+                                }
+                            }
+                            pos = end;
+                        }
+                        return result;
+                    }
+                    file.Position = offset + (long)size;
+                }
+                throw new InvalidDataException("Missing MP4 moov atom.");
+            }
         }
 
         public static void Append(string path, IDictionary<string, string> tags)
