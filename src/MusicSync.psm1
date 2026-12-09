@@ -822,7 +822,13 @@ function Assert-Configuration([hashtable] $Config) {
 function Enter-SyncLock([string] $StatePath) {
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($StatePath))
     try { [IO.FileStream]::new(($StatePath + '.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
-    catch { throw 'Another run owns the state lock, or state storage is not writable.' }
+    catch {
+        $cause = $_.Exception.GetBaseException()
+        if ($cause -is [IO.IOException] -and ($cause.HResult -band 0xffff) -in @(32, 33)) {
+            throw [TimeoutException]::new('Another run owns the state lock.')
+        }
+        throw
+    }
 }
 
 function Test-DirectoryWrite([string] $Directory) {
@@ -1224,9 +1230,9 @@ function Submit-ImportBatch([object[]] $Records, [hashtable] $State, [hashtable]
     }
 }
 
-function Wait-ImportBatch([int] $Seconds) {
+function Wait-ImportBatch([int] $Seconds, [switch] $Unattended) {
     Write-Host "Waiting once for batch import ($Seconds seconds)..."
-    $readKeys = -not [Console]::IsInputRedirected
+    $readKeys = -not $Unattended -and -not [Console]::IsInputRedirected
     if ($readKeys) { Write-Host 'Press Enter to skip the remaining wait and verify imports now.' }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.Elapsed.TotalSeconds -lt $Seconds) {
@@ -1382,7 +1388,7 @@ function Protect-ReportData($Data, [hashtable] $Config) {
     $Data
 }
 
-function Get-RunResult([string] $Command, [hashtable] $State, [string] $Fatal = '') {
+function Get-RunResult([string] $Command, [hashtable] $State, [string] $Fatal = '', [switch] $Unattended) {
     $ids = @()
     if ($State.LastSnapshot) { $ids = @($State.LastSnapshot.Entries | ForEach-Object { [string]$_.id } | Select-Object -Unique) }
     $allTracks = @(foreach ($id in $ids) { if ($State.Tracks.ContainsKey($id)) { $State.Tracks[$id] } })
@@ -1392,8 +1398,11 @@ function Get-RunResult([string] $Command, [hashtable] $State, [string] $Fatal = 
     $failed = @($tracks | Where-Object Stage -eq 'Failed').Count
     $review = @($tracks | Where-Object { $_.Stage -in @('Review','Ambiguous') }).Count
     $pending = $ids.Count - $success - $failed - $review - $excluded
+    $historicalHandoffs = $Unattended -and @($State.Tracks.Values | Where-Object {
+        $_.Stage -ne 'Confirmed' -and ($_.Import -or $_.SubmittedUtc) -and -not (Test-TrackExcluded $_)
+    }).Count -gt 0
     $status = if ($Fatal -or $failed) { 'Failed' }
-        elseif ($review -or ($pending -and $Command -ne 'DryRun')) { 'Needs attention' }
+        elseif ($review -or $historicalHandoffs -or ($pending -and $Command -ne 'DryRun')) { 'Needs attention' }
         elseif ($Command -eq 'DryRun') { 'Preview ready' }
         else { 'Success' }
     [ordered]@{ Status = $status; Total = $ids.Count; Success = $success; Failed = $failed; NeedsReview = $review; Pending = $pending; Excluded = $excluded }
@@ -1437,14 +1446,14 @@ function Write-RunStatusBanner([string] $Status, $Result = $null) {
         Write-SyncText 'Success = verified in Apple Music. Pending = not yet confirmed.'
     }
 }
-function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts, [string] $Fatal = '', [switch] $Quiet) {
+function Write-RunReport([string] $Command, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts, [string] $Fatal = '', [switch] $Quiet, [switch] $Unattended) {
     [void][IO.Directory]::CreateDirectory($Config.Paths.Reports)
     $pending = @($State.Tracks.Values | Where-Object { $_.Stage -ne 'Confirmed' -and -not (Test-TrackExcluded $_) })
     $unresolvedFiles = @($State.Tracks.Values | Where-Object { $_.Import -and (Test-Path -LiteralPath $_.Import) })
     $report = [ordered]@{
         Command = $Command; Utc = [DateTime]::UtcNow.ToString('o'); Playlist = $Config.PlaylistName
         SnapshotSize = $(if ($State.LastSnapshot) { @($State.LastSnapshot.Entries).Count } else { 0 })
-        Counts = $Counts; Fatal = $Fatal; Result = Get-RunResult $Command $State $Fatal
+        Counts = $Counts; Fatal = $Fatal; Result = Get-RunResult $Command $State $Fatal -Unattended:$Unattended
         ExcludedTracks = @($State.Tracks.Values | Where-Object { Test-TrackExcluded $_ } | ForEach-Object { @{ Id = $_.Track.id; Artist = $_.Track.artist; Title = $_.Track.title; Reason = $_.Reason } })
         SourceMapping = @{ Root = $Config.Source.Root; ApiPathPrefix = $Config.Source.ApiPathPrefix }
         Ambiguous = @($State.Tracks.Values | Where-Object Stage -eq 'Ambiguous').Count
@@ -1701,7 +1710,24 @@ function Request-FirstImportApproval {
     $answer -ceq 'IMPORT'
 }
 
-function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $ApproveFirstImport) {
+function Write-UnattendedStage([string] $Stage) {
+    [Console]::WriteLine('MUSIC_SYNC_EVENT ' + (@{ stage = $Stage } | ConvertTo-Json -Compress))
+}
+
+function Get-UnattendedResult([hashtable] $State) {
+    $result = Get-RunResult 'Sync' $State -Unattended
+    if ($result.Status -eq 'Failed') {
+        return @{ result = 'Failed'; detail = "$($result.Failed) track(s) failed. Check the latest run report." }
+    }
+    if ($result.Status -eq 'Needs attention') {
+        return @{ result = 'Needs attention'; detail = 'Some tracks need review or are awaiting a verified Apple Music import. Use the guided workflow to continue.' }
+    }
+    @{ result = 'Success'; detail = "$($result.Success) track(s) verified in Apple Music." }
+}
+
+function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $ApproveFirstImport, [switch] $Unattended) {
+    if ($Unattended -and ($Command -ne 'Sync' -or $ApproveFirstImport)) { throw 'Unattended mode requires Sync without first-import approval.' }
+    if ($Unattended) { Write-UnattendedStage 'Checking configuration...' }
     Assert-Runtime
     $config = Read-Configuration (Get-FullPath $ConfigPath)
     if ($Command -eq 'Exclusions') { Show-TrackExclusions $config; return }
@@ -1718,6 +1744,8 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
     try {
         if ($Command -ne 'DryRun') { $lock = Enter-SyncLock $config.Paths.StateFile }
         $state = Read-SyncState $config.Paths.StateFile $config
+        $copyBehaviorPreviouslyValidated = $state.CopyBehaviorValidated -is [bool] -and $state.CopyBehaviorValidated
+        if ($Unattended) { Write-UnattendedStage 'Scanning...' }
         if ($Command -eq 'Start') { Write-SyncStage 2 'Find your missing music' 'Read the playlist and compare it with Apple Music.' }
         $snapshot = Get-PlaylistSnapshot $config
         Write-Host "Snapshot: $($snapshot.Entries.Count) entries; server $($snapshot.ServerVersion), API $($snapshot.ApiVersion)"
@@ -1767,7 +1795,7 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         }
         if ($Command -eq 'Review') { Invoke-MatchReview $state $index.Items $config; return }
         if ($Command -eq 'Reconcile') { return }
-        Restore-MissingSubmissions $state $snapshot $config
+        if (-not $Unattended) { Restore-MissingSubmissions $state $snapshot $config }
         # Recover confirmed cleanup even when there is no new work.
         foreach ($record in $state.Tracks.Values) { Remove-OwnedArtifacts $record $state $config $counts }
         $records = [Collections.Generic.List[object]]::new()
@@ -1785,9 +1813,20 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         Save-SyncState $state $config.Paths.StateFile
         if (-not $records.Count) {
             Write-Host 'No new tracks to convert.'
+            if ($Unattended) {
+                $counts.Cleanup = Remove-EmptyWorkDirectories $config
+                return Get-UnattendedResult $state
+            }
             Invoke-ManualImportRecovery $state $snapshot $config $counts $index $tracker
             $counts.Cleanup = Remove-EmptyWorkDirectories $config
             return
+        }
+        if ($Unattended -and (-not $copyBehaviorPreviouslyValidated -or -not $config.AppleMusic.CopySettingConfirmed)) {
+            $detail = 'Run the guided workflow to confirm Apple Music copy-to-media behavior before unattended imports.'
+            $counts.Warnings += $detail
+            $status = Get-UnattendedResult $state
+            if ($status.result -eq 'Needs attention') { $status.detail = $detail }
+            return $status
         }
         if (-not $config.AppleMusic.CopySettingConfirmed) { throw 'Verify Apple Music copy-to-media setting, then set CopySettingConfirmed to true in JSON.' }
         if (-not $state.CopyBehaviorValidated -and -not $ApproveFirstImport) {
@@ -1798,14 +1837,18 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         if ($Command -eq 'Start') { Write-SyncStage 4 'Prepare your music' 'Copy originals, convert to ALAC and submit to Apple Music.' }
         Test-DirectoryWrite $config.Paths.Workspace; Test-DirectoryWrite $config.Paths.Reports
         Assert-DiskSpace $records.ToArray() $config
+        if ($Unattended) { Write-UnattendedStage 'Preparing audio...' }
         Invoke-Processing $records.ToArray() $state $config $counts
         if (@($records | Where-Object Stage -eq 'TranscodeComplete').Count) {
+            if ($Unattended) { Write-UnattendedStage 'Submitting to Apple Music...' }
             # Launch before handoff so a failed launch leaves all outputs recoverable and unsubmitted.
             Start-AppleMusic $config
             Submit-ImportBatch $records.ToArray() $state $config $counts
             if ($counts.Submitted -gt 0) {
                 if ($Command -eq 'Start') { Write-SyncStage 5 'Verify your imports' 'Confirm the managed copies before cleaning up.' }
-                Wait-ImportBatch $config.AppleMusic.WaitSeconds
+                if ($Unattended) { Write-UnattendedStage 'Waiting for Apple Music...' }
+                Wait-ImportBatch $config.AppleMusic.WaitSeconds -Unattended:$Unattended
+                if ($Unattended) { Write-UnattendedStage 'Verifying imports...' }
                 $after = Get-ImportVerificationIndex $config $index $tracker
                 if (-not $after.Complete) { $counts.Warnings += $after.Warnings; throw 'Post-import media scan is incomplete; artifacts retained.' }
                 Update-Reconciliation $state $snapshot $after.Items $counts $config
@@ -1813,20 +1856,22 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
                 foreach ($record in $state.Tracks.Values) { Remove-OwnedArtifacts $record $state $config $counts }
             }
         }
-        Invoke-ManualImportRecovery $state $snapshot $config $counts $index $tracker
+        if (-not $Unattended) { Invoke-ManualImportRecovery $state $snapshot $config $counts $index $tracker }
         $counts.Cleanup = Remove-EmptyWorkDirectories $config
+        if ($Unattended) { return Get-UnattendedResult $state }
     } catch {
+        if ($Unattended -and -not $lock -and $_.Exception -is [TimeoutException]) { throw }
         $fatal = Protect-ReportText $_.Exception.Message $config
         Write-SyncDiagnostic "[run] Stopped: $fatal" $config
         throw [InvalidOperationException]::new($fatal)
     } finally {
         try {
-            if ($state -and -not $fatal -and $Command -in @('Start','Sync') -and -not [Console]::IsInputRedirected -and
+            if ($state -and -not $fatal -and -not $Unattended -and $Command -in @('Start','Sync') -and -not [Console]::IsInputRedirected -and
                 @($state.Tracks.Values | Where-Object { $_.Stage -eq 'Failed' -and -not (Test-TrackExcluded $_) -and
                     -not $_.Import -and -not $_.SubmittedUtc -and [string]$_.Track.id -in $ids }).Count) {
                 Select-TrackExclusions $state $config -CurrentPlaylistOnly
             }
-            if ($state) { Write-RunReport $Command $state $config $counts $fatal }
+            if ($state) { Write-RunReport $Command $state $config $counts $fatal -Quiet:$Unattended -Unattended:$Unattended }
         } finally { if ($tracker) { $tracker.Dispose() }; if ($lock) { $lock.Dispose() } }
     }
 }

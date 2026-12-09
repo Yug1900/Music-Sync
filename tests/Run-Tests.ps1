@@ -349,6 +349,27 @@ try {
     Assert (-not (Test-Path -LiteralPath $c.Paths.StateFile)) 'DryRun does not create state'
     Assert (@(Get-ChildItem -LiteralPath $c.AppleMusic.ImportFolder -File).Count -eq 0) 'DryRun submits nothing'
     Assert-Throws { Invoke-MusicSync Sync $configPath } '*ApproveFirstImport*'
+    $unattended = Invoke-MusicSync Sync $configPath -Unattended
+    Assert ($unattended.result -eq 'Needs attention' -and $unattended.detail -like '*copy-to-media*') 'Unattended Sync requires previously validated copy behavior'
+    Assert ((& $module { $script:FixtureApprovals }) -eq 0 -and (& $module { $script:FixtureWaits }) -eq 0) 'Unattended first run neither asks for approval nor hands off music'
+    Assert (@(Get-ChildItem -LiteralPath $c.Paths.Workspace -Recurse -File).Count -eq 0) 'Unattended first run prepares no audio'
+    $lock = Enter-SyncLock $c.Paths.StateFile
+    try {
+        $entry = Join-Path $PSScriptRoot '../Music-Sync.ps1'
+        $lines = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -File $entry Sync -Unattended -ConfigPath $configPath
+        $events = @($lines | Where-Object { $_ -like 'MUSIC_SYNC_EVENT *' } | ForEach-Object {
+            $_.Substring('MUSIC_SYNC_EVENT '.Length) | ConvertFrom-Json -AsHashtable
+        })
+        Assert ($LASTEXITCODE -eq 0 -and $events[-1].result -eq 'Busy') 'Unattended CLI returns Busy while a foreground run holds the state lock'
+        Assert (@($events | Where-Object { $_.ContainsKey('result') }).Count -eq 1) 'Unattended CLI emits one terminal event'
+    } finally { $lock.Dispose() }
+    $invalidLock = Join-Path ([IO.Path]::GetDirectoryName($c.Paths.StateFile)) 'invalid.json'
+    [void][IO.Directory]::CreateDirectory($invalidLock + '.lock')
+    $wasBusy = $false; $lockFailure = $false
+    try { $invalid = Enter-SyncLock $invalidLock; $invalid.Dispose() }
+    catch [TimeoutException] { $wasBusy = $true }
+    catch { $lockFailure = $true }
+    Assert ($lockFailure -and -not $wasBusy) 'Invalid lock storage fails without being classified as Busy'
     $reads = & $module { $script:FixtureSnapshotReads }
     Invoke-MusicSync Start $configPath
     Assert ((& $module { $script:FixtureSnapshotReads }) -eq ($reads + 1)) 'Guided Start takes exactly one playlist snapshot'
@@ -452,6 +473,44 @@ try {
     Assert ($manualState.Tracks.one.Stage -eq 'Confirmed') 'Sync verifies and records a resumed manual import'
     Assert (-not (Test-Path -LiteralPath $manualState.Tracks.one.Import) -and -not (Test-Path -LiteralPath $manualState.Tracks.one.Output)) 'Verified manual imports clean up only after managed-copy confirmation'
     Assert ((& $module { $script:FixtureWaits }) -eq $waits) 'Manual recovery uses the existing submission without resubmitting'
+
+    Write-Host 'Unattended Sync processes eligible work alongside prior handoffs'
+    $pending = New-TrackRecord (New-Track 'pending' 'consumed.flac') 'iPod'
+    $pending.Track.title = 'Previously submitted song'
+    $pending.Import = Join-Path $c.AppleMusic.ImportFolder 'consumed.m4a'
+    $pending.Output = Join-Path $c.Paths.Workspace 'recovery.m4a'
+    [void][IO.Directory]::CreateDirectory($c.Paths.Workspace)
+    [IO.File]::WriteAllText($pending.Output, 'retained output fixture')
+    $pending.OutputHash = (Get-FileHash -LiteralPath $pending.Output).Hash
+    $pending.SubmittedUtc = [DateTime]::UtcNow.ToString('o')
+    Set-TrackStage $pending 'Unresolved'
+    $manualState.Tracks.pending = $pending
+    Save-SyncState $manualState $c.Paths.StateFile
+    Remove-Item -LiteralPath $manualState.Tracks.one.Destination
+    & $module {
+        $script:OriginalRestore = ${function:Restore-MissingSubmissions}
+        $script:OriginalManualRecovery = ${function:Invoke-ManualImportRecovery}
+        function script:Restore-MissingSubmissions { throw 'Unattended Sync offered restoration' }
+        function script:Invoke-ManualImportRecovery { throw 'Unattended Sync offered manual import' }
+        function script:Wait-ImportBatch($Seconds, [switch] $Unattended) {
+            if (-not $Unattended) { throw 'Unattended Sync enabled interactive wait' }
+            $script:FixtureWaits++
+            foreach ($file in Get-ChildItem -LiteralPath $script:FixtureConfig.AppleMusic.ImportFolder -File) {
+                Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $script:FixtureConfig.AppleMusic.MediaFolder '01 Song.m4a')
+            }
+        }
+    }
+    try { $unattended = Invoke-MusicSync Sync $configPath -Unattended }
+    finally {
+        & $module {
+            Set-Item Function:script:Restore-MissingSubmissions $script:OriginalRestore
+            Set-Item Function:script:Invoke-ManualImportRecovery $script:OriginalManualRecovery
+        }
+    }
+    $afterUnattended = Read-SyncState $c.Paths.StateFile $c
+    Assert ($unattended.result -eq 'Needs attention' -and $afterUnattended.Tracks.one.Stage -eq 'Confirmed') 'Unattended Sync imports and verifies eligible tracks while reporting historical pending handoffs'
+    Assert ($afterUnattended.Tracks.pending.Stage -eq 'Unresolved' -and (Test-Artifact $pending.Output $pending.OutputHash)) 'Unattended Sync preserves pending handoff artifacts'
+    Assert ((& $module { $script:FixtureWaits }) -eq ($waits + 1)) 'Unattended Sync waits once for the eligible batch'
 
     Write-Host 'Readable import names, source folders, and legacy rename recovery'
     $c = New-Fixture 'named-imports'; $state = New-SyncState $c; $counts = New-Counts

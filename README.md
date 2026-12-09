@@ -11,7 +11,7 @@ Navidrome playlist → original FLACs over SMB → temporary conversion workspac
 
 The project grew out of a Tidal → SoulSync → Navidrome setup for an iPod touch. Tidal and SoulSync remain upstream: Music-Sync reads Navidrome, without managing those services.
 
-**This is an on-demand, append-only workflow.** Playlist removals do not delete music, source changes do not replace confirmed tracks, and the script does not press Sync, check iPod capacity, or change Apple Devices selections. Apple Music still needs its local managed library; the disposable workspace avoids keeping an additional permanent conversion mirror.
+**Preparation is append-only.** Run it on demand or set a schedule in the desktop app. Playlist removals do not delete music, source changes do not replace confirmed tracks, and the script does not press Sync, check iPod capacity, or change Apple Devices selections. Apple Music still needs its local managed library; the disposable workspace avoids keeping an additional permanent conversion mirror.
 
 This project was developed with AI assistance. Read the [AI disclaimer](#ai-disclaimer) before using it with your library.
 
@@ -25,6 +25,20 @@ This project was developed with AI assistance. Read the [AI disclaimer](#ai-disc
 - A dedicated, non-admin **Navidrome account** with password authentication and access to the intended playlist and library.
 
 Run under your regular Windows account so Apple Music and mapped drives are available. No external converter script or extra PowerShell module is required; processing uses PowerShell 7's bundled ThreadJob module. Development tests have used PowerShell 7.6; Windows CI uses the runner's PowerShell 7.
+
+## Windows desktop app
+
+The Python window shows your playlist, current sync stage, last result, and automatic schedule. It uses the same PowerShell 7 engine, protected configuration, and sync state as the terminal. Install Windows Python 3.10 or later with Tk support alongside the requirements above. From this checkout, run:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\pythonw.exe .\Music-Sync.pyw
+```
+
+On first use, choose **Setup and review**, then **Start** in the guided workflow. Complete and verify your first live import there. After that, **Sync now** prepares eligible tracks in the background. The same menu handles uncertain matches and manual import recovery. To use a different configuration, append `--config "C:\path\to\config.json"` when launching the desktop app.
+
+Closing the window hides it in the notification area. Use the tray menu to reopen or quit. Quitting lets an active worker finish. To run while the window is closed or the app has quit, enter an interval of 1–744 whole hours and a local start time under **Automatic sync**, then save the schedule. Windows runs it under your signed-in account. **Pause schedule** stops future runs. Keep this checkout and its virtual environment in place while the schedule is active. The final iPod transfer remains manual in Apple Devices.
 
 ## Quick start
 

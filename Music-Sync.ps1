@@ -14,6 +14,8 @@ Sync, Exclusions (saved skip list), or CheckDuplicates (standalone read-only App
 Account-restricted JSON configuration. Editable with examples in its _help section.
 .PARAMETER ApproveFirstImport
 Explicitly approve the first live import. Use with Sync or Start.
+.PARAMETER Unattended
+Run a prompt-free Sync and emit structured status events.
 .PARAMETER InstallShortcut
 Install the desktop shortcut. Use with the Setup command only.
 .PARAMETER Pause
@@ -38,6 +40,7 @@ param(
     [string] $Command = 'Menu',
     [string] $ConfigPath = (Join-Path $env:LOCALAPPDATA 'Music-Sync/Music-Sync.Config.json'),
     [switch] $ApproveFirstImport,
+    [switch] $Unattended,
     [switch] $InstallShortcut,
     [switch] $Pause
 )
@@ -46,6 +49,23 @@ if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion.Major -lt
 }
 $ErrorActionPreference = 'Stop'
 $verboseMode = $VerbosePreference -eq 'Continue'
+if ($Unattended) {
+    try {
+        if ($Command -ne 'Sync' -or $ApproveFirstImport -or $InstallShortcut -or $Pause) {
+            $status = @{ result = 'Failed'; detail = 'Use -Unattended with Sync and an optional -ConfigPath.' }
+        } else {
+            Import-Module (Join-Path $PSScriptRoot 'src/MusicSync.psm1') -Force -Verbose:$false
+            $status = Invoke-MusicSync -Command Sync -ConfigPath $ConfigPath -Unattended 6>$null
+        }
+    } catch [TimeoutException] {
+        $status = @{ result = 'Busy'; detail = 'Another Music-Sync run is using the state. Try again after it finishes.' }
+    } catch {
+        $status = @{ result = 'Failed'; detail = 'Sync stopped. Check Settings and the latest run report for details.' }
+    }
+    [Console]::WriteLine('MUSIC_SYNC_EVENT ' + ($status | ConvertTo-Json -Compress))
+    if ($status.result -eq 'Failed') { exit 1 }
+    return
+}
 . (Join-Path $PSScriptRoot 'src/MusicSync.Console.ps1')
 try {
     if ([IO.Path]::GetExtension($ConfigPath) -ieq '.ps1') {

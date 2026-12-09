@@ -31,3 +31,6 @@ jobs:
           ./tests/Test-Settings.ps1
           ./tests/Test-Duplicates.ps1
           ./tests/Test-Exclusions.ps1
+      - name: Test Windows desktop app
+        shell: pwsh
+        run: python -m unittest discover -s tests -p "test_*.py" -v

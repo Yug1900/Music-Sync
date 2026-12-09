@@ -12,3 +12,7 @@ diagnostics*.log
 TestResults/
 .test-work/
 .DS_Store
+
+# Desktop development
+.venv/
+__pycache__/
