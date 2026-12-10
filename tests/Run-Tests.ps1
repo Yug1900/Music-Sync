@@ -14,6 +14,20 @@ function Assert-Throws([scriptblock] $Action, [string] $Pattern) {
     try { & $Action } catch { $caught = $_.Exception.Message }
     Assert ($caught -like $Pattern) "Expected '$Pattern'; got '$caught'"
 }
+function Capture-WorkerProgress([scriptblock] $Action) {
+    $previous = [Console]::Out
+    $writer = [IO.StringWriter]::new()
+    try {
+        [Console]::SetOut($writer)
+        $output = & $Action
+    } finally { [Console]::SetOut($previous) }
+    $prefix = 'MUSIC_SYNC_EVENT '
+    $events = @($writer.ToString() -split '\r?\n' | Where-Object { $_.StartsWith($prefix) } | ForEach-Object {
+        $_.Substring($prefix.Length) | ConvertFrom-Json -AsHashtable
+    })
+    $writer.Dispose()
+    @{ Output = $output; Events = $events }
+}
 function New-Fixture([string] $Name) {
     $root = Join-Path $script:TestRoot $Name
     $config = Get-Content (Join-Path $PSScriptRoot '../Music-Sync.Config.example.json') -Raw | ConvertFrom-Json -AsHashtable
@@ -195,11 +209,29 @@ try {
     foreach ($i in 1..8) { Copy-Item -LiteralPath $output -Destination (Join-Path $scanConfig.AppleMusic.MediaFolder "$i.m4a") }
     Copy-Item -LiteralPath $output -Destination (Join-Path $scanConfig.AppleMusic.ImportFolder 'excluded.m4a')
     $scanConfig.Processing.ScanWorkers = 1
-    $serial = Get-ManagedIndex $scanConfig
+    $serialScan = Capture-WorkerProgress { Get-ManagedIndex $scanConfig -Unattended }
+    $serial = $serialScan.Output
     $scanConfig.Processing.ScanWorkers = 4
-    $parallel = Get-ManagedIndex $scanConfig
+    $parallelScan = Capture-WorkerProgress { Get-ManagedIndex $scanConfig -Unattended }
+    $parallel = $parallelScan.Output
     Assert ($serial.Complete -and $parallel.Complete -and $parallel.Items.Count -eq 8) 'Parallel scanning covers every managed file and excludes imports'
     Assert (($serial.Items | ConvertTo-Json -Depth 10 -Compress) -ceq ($parallel.Items | ConvertTo-Json -Depth 10 -Compress)) 'Serial and parallel scan metadata and ordering agree'
+    foreach ($scan in @($serialScan, $parallelScan)) {
+        Assert ($scan.Events[0].stage -eq 'Scanning library' -and $scan.Events[0].current -eq 0 -and $scan.Events[1].current -eq 1) 'Serial and parallel scans report zero and the first probe'
+        Assert ($scan.Events[-1].current -eq 8 -and $scan.Events[-1].total -eq 8 -and $scan.Events[-1].unit -eq 'songs scanned') 'Scan progress ends at the complete managed total'
+    }
+    $emptyConfig = New-Fixture 'empty-progress'
+    $emptyScan = Capture-WorkerProgress { Get-ManagedIndex $emptyConfig -Unattended }
+    Assert ($emptyScan.Events.Count -eq 1 -and $emptyScan.Events[0].current -eq 0 -and $emptyScan.Events[0].total -eq 0) 'An empty scan emits one 0/0 progress event'
+    $foreground = Capture-WorkerProgress { Write-SongScanProgress 0 0 @{Interactive=$false} -Finished }
+    Assert ($foreground.Events.Count -eq 0) 'A foreground scan display requires no unattended progress state'
+    $throttled = Capture-WorkerProgress {
+        $progress = New-UnattendedProgress 'Fixture' 5 'items'
+        Write-UnattendedProgress $progress 1
+        $progress.Timer.Reset()
+        foreach ($i in 2..5) { Write-UnattendedProgress $progress $i }
+    }
+    Assert (($throttled.Events.current -join ',') -eq '0,1,5') 'Sub-250 ms intermediate events are throttled while the endpoints are always emitted'
     $tracker = [MusicSync.MediaChangeTracker]::new($scanConfig.AppleMusic.MediaFolder)
     $newDirectory = Join-Path $scanConfig.AppleMusic.MediaFolder 'New Album'
     $newMedia = Join-Path $newDirectory '01 Song.m4a'
@@ -322,7 +354,10 @@ try {
         $script:FixtureWaits = 0
         $script:FixtureScanReads = 0
         $script:OriginalManagedIndex = ${function:Get-ManagedIndex}
-        function script:Get-ManagedIndex($Config) { $script:FixtureScanReads++; & $script:OriginalManagedIndex $Config }
+        function script:Get-ManagedIndex($Config, [switch] $Unattended) {
+            $script:FixtureScanReads++
+            & $script:OriginalManagedIndex $Config -Unattended:$Unattended
+        }
         $script:FixtureSnapshotReads = 0
         $script:FixtureApprovals = 0
         $script:FixtureApprove = $false
@@ -500,7 +535,10 @@ try {
             }
         }
     }
-    try { $unattended = Invoke-MusicSync Sync $configPath -Unattended }
+    try {
+        $unattendedRun = Capture-WorkerProgress { Invoke-MusicSync Sync $configPath -Unattended }
+        $unattended = $unattendedRun.Output
+    }
     finally {
         & $module {
             Set-Item Function:script:Restore-MissingSubmissions $script:OriginalRestore
@@ -511,6 +549,10 @@ try {
     Assert ($unattended.result -eq 'Needs attention' -and $afterUnattended.Tracks.one.Stage -eq 'Confirmed') 'Unattended Sync imports and verifies eligible tracks while reporting historical pending handoffs'
     Assert ($afterUnattended.Tracks.pending.Stage -eq 'Unresolved' -and (Test-Artifact $pending.Output $pending.OutputHash)) 'Unattended Sync preserves pending handoff artifacts'
     Assert ((& $module { $script:FixtureWaits }) -eq ($waits + 1)) 'Unattended Sync waits once for the eligible batch'
+    $matching = @($unattendedRun.Events | Where-Object stage -eq 'Matching playlist')
+    Assert ($matching.Count -eq 1 -and -not $matching[0].ContainsKey('current')) 'Matching clears the completed scan count'
+    $verified = @($unattendedRun.Events | Where-Object stage -eq 'Verifying imports')
+    Assert (($verified.current -join ',') -eq '0,1' -and $verified[-1].total -eq 1) 'Verification counts the current batch while retaining the historical pending handoff'
 
     Write-Host 'Readable import names, source folders, and legacy rename recovery'
     $c = New-Fixture 'named-imports'; $state = New-SyncState $c; $counts = New-Counts
@@ -557,11 +599,13 @@ try {
     foreach ($t in @($one,$two,$three)) {
         $r = New-TrackRecord $t 'iPod'; $r.Source = Resolve-SourcePath $t.path $c; $state.Tracks[$t.id] = $r
     }
-    Invoke-Processing @($state.Tracks.Values) $state $c $counts
+    $prepared = Capture-WorkerProgress { Invoke-Processing @($state.Tracks.Values) $state $c $counts -Unattended }
     Assert ($counts.TranscodesCompleted -eq 2 -and ($counts.TranscodesFailed + $counts.TranscodesSkipped) -eq 1) 'Bad file does not abort valid workers'
+    Assert ($prepared.Events[-1].current -eq 3 -and $prepared.Events[-1].total -eq 3 -and $prepared.Events[-1].unit -eq 'tracks processed') 'Preparation counts finalized attempts including failures'
     Assert (@(Get-ChildItem -LiteralPath $c.AppleMusic.ImportFolder -File).Count -eq 0) 'Nothing submitted during processing'
-    Submit-ImportBatch @($state.Tracks.Values) $state $c $counts
+    $submitted = Capture-WorkerProgress { Submit-ImportBatch @($state.Tracks.Values) $state $c $counts -Unattended }
     Assert ($counts.Submitted -eq 2) 'Successful batch only'
+    Assert ($submitted.Events[-1].current -eq 2 -and $submitted.Events[-1].total -eq 2 -and $submitted.Events[-1].unit -eq 'tracks submitted') 'Handoff progress counts only outputs eligible to submit'
     $r1 = $state.Tracks.one; $r2 = $state.Tracks.two
     Copy-Item -LiteralPath $r1.Import -Destination (Join-Path $c.AppleMusic.MediaFolder '01 Song.m4a')
     $index = Get-ManagedIndex $c
@@ -614,9 +658,10 @@ try {
     Save-SyncState $state $c.Paths.StateFile
     $heldReader = [IO.FileStream]::new($c.Paths.StateFile, 'Open', 'Read', 'Read')
     $releaseReader = Start-ThreadJob -ScriptBlock { param($stream) Start-Sleep -Milliseconds 3000; $stream.Dispose() } -ArgumentList $heldReader
-    try { Submit-ImportBatch @($record) $state $c $counts }
+    try { $failedSubmission = Capture-WorkerProgress { Submit-ImportBatch @($record) $state $c $counts -Unattended } }
     finally { $heldReader.Dispose(); $releaseReader | Wait-Job | Remove-Job -Force }
     Assert ($record.Stage -eq 'Failed' -and -not $record.Import -and -not $record.SubmittedUtc) 'A journal failure before Move remains safely retryable'
+    Assert ($failedSubmission.Events[-1].current -eq 0 -and $failedSubmission.Events[-1].total -eq 1) 'A failed handoff never advances the submitted counter'
     Assert (@(Get-ChildItem -LiteralPath $c.AppleMusic.ImportFolder -File).Count -eq 0 -and (Test-Artifact $record.Output $record.OutputHash)) 'Pre-handoff failure retains validated output and submits nothing'
 
     Write-Host 'Playlist snapshots and authentication contract'

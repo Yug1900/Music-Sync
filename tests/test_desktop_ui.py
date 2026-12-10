@@ -1,5 +1,6 @@
 import unittest
 import queue
+import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -43,6 +44,7 @@ class WindowActionsTest(unittest.TestCase):
                 window.events.put(("schedule", {"enabled": enabled}))
                 window.schedule_loaded = True
                 window.schedule_timer = None
+                window.tray = None
                 window.save_button = Mock()
                 window.pause_button = Mock()
                 window.schedule_text = Mock()
@@ -51,6 +53,26 @@ class WindowActionsTest(unittest.TestCase):
                 self.assertEqual(window.root.after.call_count, 2 if enabled else 1)
                 if enabled:
                     self.assertEqual(window.root.after.call_args_list[0].args[0], 900000)
+
+    def test_running_progress_clears_when_idle(self):
+        window = self.window()
+        window.tray = None
+        window.playlist = Mock()
+        window.outcome = Mock()
+        window.progress_text = Mock()
+        window.progress_bar = Mock()
+        window.review_button = Mock()
+        with tempfile.TemporaryDirectory() as temp:
+            window.config = Path(temp) / "config.json"
+            window.config.write_text('{"PlaylistName":"Fixture"}')
+            status = {"running": True, "stage": "Scanning", "current": 1, "total": 700, "unit": "songs scanned"}
+            with patch("desktop.ui.runtime.window_requested", return_value=False), patch("desktop.ui.runtime.read_status", return_value=status):
+                window._refresh()
+                window.progress_text.set.assert_called_with("1 of 700 songs scanned")
+                status.update(running=False, stage="", result="Success")
+                window._refresh()
+                window.progress_text.set.assert_called_with("")
+                window.progress_bar.pack_forget.assert_called()
 
     def test_closing_without_tray_quits(self):
         window = self.window()

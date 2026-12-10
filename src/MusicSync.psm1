@@ -506,6 +506,7 @@ function Get-ScanWorkerCount([hashtable] $Config) {
 }
 
 function Write-SongScanProgress([int] $Scanned, [int] $Total, [hashtable] $Display, [switch] $Finished) {
+    Write-UnattendedProgress $Display['Progress'] $Scanned -Finished:$Finished
     if (-not $Display.Interactive) {
         if ($Finished) { Write-Host "  Scanned $Scanned / $Total songs." }
         return
@@ -528,7 +529,7 @@ function Write-SongScanProgress([int] $Scanned, [int] $Total, [hashtable] $Displ
     if ($Finished) { Write-Host '' }
 }
 
-function Get-ManagedIndex([hashtable] $Config) {
+function Get-ManagedIndex([hashtable] $Config, [switch] $Unattended) {
     $workerCount = Get-ScanWorkerCount $Config
     Write-SyncDiagnostic "[scan] Inspecting managed media: $($Config.AppleMusic.MediaFolder); import folder excluded" $Config
     $index = [Collections.Generic.List[object]]::new()
@@ -553,7 +554,8 @@ function Get-ManagedIndex([hashtable] $Config) {
     $workerCount = [Math]::Min($workerCount, $paths.Count)
     Write-SyncDiagnostic "[scan] Probing $($paths.Count) files using $workerCount worker(s)" $Config
     $scanned = 0
-    $scanDisplay = @{ Interactive = -not [Console]::IsOutputRedirected; Timer = [Diagnostics.Stopwatch]::StartNew() }
+    $progress = if ($Unattended) { New-UnattendedProgress 'Scanning library' $paths.Count 'songs scanned' }
+    $scanDisplay = @{ Interactive = -not [Console]::IsOutputRedirected; Timer = [Diagnostics.Stopwatch]::StartNew(); Progress = $progress }
     Write-SongScanProgress $scanned $paths.Count $scanDisplay
     if ($workerCount -eq 1) {
         foreach ($path in $paths) {
@@ -1072,13 +1074,18 @@ function Receive-Transcode([hashtable] $Work, [hashtable] $State, [hashtable] $C
     Save-SyncState $State $Config.Paths.StateFile
 }
 
-function Invoke-Processing([object[]] $Records, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts) {
+function Invoke-Processing([object[]] $Records, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts, [switch] $Unattended) {
+    $progress = if ($Unattended) {
+        New-UnattendedProgress 'Preparing audio' @($Records | Where-Object { -not (Test-TrackExcluded $_) }).Count 'tracks processed'
+    }
+    $processed = 0
     $jobs = [Collections.Generic.List[object]]::new()
     try {
         foreach ($record in $Records) {
             if (Test-TrackExcluded $record) { continue }
             while ($jobs.Count -ge $Config.Processing.TranscodeWorkers) {
                 Receive-Transcode $jobs[0] $State $Config $Counts; $jobs.RemoveAt(0)
+                Write-UnattendedProgress $progress (++$processed)
             }
             $Counts.Selected++
             try {
@@ -1097,7 +1104,9 @@ function Invoke-Processing([object[]] $Records, [hashtable] $State, [hashtable] 
                     Write-SyncDiagnostic "[recovery $id] Reusing a SHA-256-verified completed output" $Config
                     # Hash proves it is the previously fully validated output.
                     Set-TrackStage $record 'TranscodeComplete'; $Counts.TranscodesReused++
-                    Save-SyncState $State $Config.Paths.StateFile; continue
+                    Save-SyncState $State $Config.Paths.StateFile
+                    Write-UnattendedProgress $progress (++$processed)
+                    continue
                 }
                 if (-not (Test-Artifact $record.Copy $record.CopyHash)) {
                     Set-TrackStage $record 'CopyInProgress'; Save-SyncState $State $Config.Paths.StateFile
@@ -1120,9 +1129,13 @@ function Invoke-Processing([object[]] $Records, [hashtable] $State, [hashtable] 
                 else { $Counts.TranscodesFailed++ }
                 Set-TrackStage $record 'Failed' $_.Exception.Message
                 Save-SyncState $State $Config.Paths.StateFile
+                Write-UnattendedProgress $progress (++$processed)
             }
         }
-        foreach ($job in $jobs) { Receive-Transcode $job $State $Config $Counts }
+        foreach ($job in $jobs) {
+            Receive-Transcode $job $State $Config $Counts
+            Write-UnattendedProgress $progress (++$processed)
+        }
         $jobs.Clear()
     } finally {
         foreach ($job in $jobs) { Stop-Job $job.Job -ErrorAction SilentlyContinue; Remove-Job $job.Job -Force -ErrorAction SilentlyContinue }
@@ -1189,7 +1202,13 @@ function Rename-LegacyImport([hashtable] $Record, [hashtable] $State, [hashtable
     Save-SyncState $State $Config.Paths.StateFile
 }
 
-function Submit-ImportBatch([object[]] $Records, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts) {
+function Submit-ImportBatch([object[]] $Records, [hashtable] $State, [hashtable] $Config, [hashtable] $Counts, [switch] $Unattended) {
+    $progress = if ($Unattended) {
+        New-UnattendedProgress 'Submitting to Apple Music' @($Records | Where-Object {
+            $_.Stage -eq 'TranscodeComplete' -and -not (Test-TrackExcluded $_)
+        }).Count 'tracks submitted'
+    }
+    $submitted = 0
     # All outputs are complete before this function runs. Each handoff is separately journaled.
     foreach ($record in $Records) {
         if (Test-TrackExcluded $record) { continue }
@@ -1217,6 +1236,7 @@ function Submit-ImportBatch([object[]] $Records, [hashtable] $State, [hashtable]
             $record.SubmittedUtc = [DateTime]::UtcNow.ToString('o')
             Set-TrackStage $record 'Submitted'; $Counts.Submitted++
             Save-SyncState $State $Config.Paths.StateFile
+            Write-UnattendedProgress $progress (++$submitted)
         } catch {
             if (-not $handoffAttempted) {
                 $record.Import = ''; $record.SubmittedUtc = ''
@@ -1228,6 +1248,7 @@ function Submit-ImportBatch([object[]] $Records, [hashtable] $State, [hashtable]
             if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force }
         }
     }
+    Write-UnattendedProgress $progress $submitted -Finished
 }
 
 function Wait-ImportBatch([int] $Seconds, [switch] $Unattended) {
@@ -1710,8 +1731,26 @@ function Request-FirstImportApproval {
     $answer -ceq 'IMPORT'
 }
 
-function Write-UnattendedStage([string] $Stage) {
-    [Console]::WriteLine('MUSIC_SYNC_EVENT ' + (@{ stage = $Stage } | ConvertTo-Json -Compress))
+function Write-UnattendedStage([string] $Stage, [int] $Current, [int] $Total, [string] $Unit) {
+    $event = @{ stage = $Stage }
+    if ($Unit) {
+        $event.current = $Current; $event.total = $Total; $event.unit = $Unit
+    }
+    [Console]::WriteLine('MUSIC_SYNC_EVENT ' + ($event | ConvertTo-Json -Compress))
+}
+
+function New-UnattendedProgress([string] $Stage, [int] $Total, [string] $Unit) {
+    $progress = @{ Stage = $Stage; Total = $Total; Unit = $Unit; Last = -1; Timer = [Diagnostics.Stopwatch]::new() }
+    Write-UnattendedProgress $progress 0
+    $progress
+}
+
+function Write-UnattendedProgress([hashtable] $Progress, [int] $Current, [switch] $Finished) {
+    if (-not $Progress -or $Current -eq $Progress.Last) { return }
+    if (-not $Finished -and $Current -gt 1 -and $Current -lt $Progress.Total -and $Progress.Timer.ElapsedMilliseconds -lt 250) { return }
+    Write-UnattendedStage $Progress.Stage $Current $Progress.Total $Progress.Unit
+    $Progress.Last = $Current
+    $Progress.Timer.Restart()
 }
 
 function Get-UnattendedResult([hashtable] $State) {
@@ -1751,7 +1790,7 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         Write-Host "Snapshot: $($snapshot.Entries.Count) entries; server $($snapshot.ServerVersion), API $($snapshot.ApiVersion)"
         Write-Host 'Inspecting managed media (read-only)...'
         if ($Command -in @('Start','Sync')) { $tracker = [MusicSync.MediaChangeTracker]::new($config.AppleMusic.MediaFolder) }
-        $index = Get-ManagedIndex $config
+        $index = Get-ManagedIndex $config -Unattended:$Unattended
         $counts.Warnings += $index.Warnings
         if (-not $index.Complete) { throw 'Managed-media scan is incomplete. Resolve scan warnings before reconciliation/import.' }
         $ids = @($snapshot.Entries | ForEach-Object { [string]$_.id } | Select-Object -Unique)
@@ -1761,6 +1800,7 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
             $state.Tracks.ContainsKey($_) -and $state.Tracks[$_].Stage -eq 'Confirmed' -and
             $managedPaths.Contains($state.Tracks[$_].Destination)
         }).Count
+        if ($Unattended) { Write-UnattendedStage 'Matching playlist' }
         Update-Reconciliation $state $snapshot $index.Items $counts $config
         $previewFailures = [Collections.Generic.HashSet[string]]::new()
         if ($Command -in @('DryRun','Start')) {
@@ -1837,22 +1877,27 @@ function Invoke-MusicSync([string] $Command, [string] $ConfigPath, [switch] $App
         if ($Command -eq 'Start') { Write-SyncStage 4 'Prepare your music' 'Copy originals, convert to ALAC and submit to Apple Music.' }
         Test-DirectoryWrite $config.Paths.Workspace; Test-DirectoryWrite $config.Paths.Reports
         Assert-DiskSpace $records.ToArray() $config
-        if ($Unattended) { Write-UnattendedStage 'Preparing audio...' }
-        Invoke-Processing $records.ToArray() $state $config $counts
+        Invoke-Processing $records.ToArray() $state $config $counts -Unattended:$Unattended
         if (@($records | Where-Object Stage -eq 'TranscodeComplete').Count) {
-            if ($Unattended) { Write-UnattendedStage 'Submitting to Apple Music...' }
+            if ($Unattended) { Write-UnattendedStage 'Starting Apple Music...' }
             # Launch before handoff so a failed launch leaves all outputs recoverable and unsubmitted.
             Start-AppleMusic $config
-            Submit-ImportBatch $records.ToArray() $state $config $counts
+            Submit-ImportBatch $records.ToArray() $state $config $counts -Unattended:$Unattended
             if ($counts.Submitted -gt 0) {
                 if ($Command -eq 'Start') { Write-SyncStage 5 'Verify your imports' 'Confirm the managed copies before cleaning up.' }
                 if ($Unattended) { Write-UnattendedStage 'Waiting for Apple Music...' }
                 Wait-ImportBatch $config.AppleMusic.WaitSeconds -Unattended:$Unattended
-                if ($Unattended) { Write-UnattendedStage 'Verifying imports...' }
+                if ($Unattended) {
+                    $submitted = @($records | Where-Object { $_.Stage -eq 'Submitted' -or $_.SubmittedUtc })
+                    $verification = New-UnattendedProgress 'Verifying imports' $submitted.Count 'imports confirmed'
+                }
                 $after = Get-ImportVerificationIndex $config $index $tracker
                 if (-not $after.Complete) { $counts.Warnings += $after.Warnings; throw 'Post-import media scan is incomplete; artifacts retained.' }
                 Update-Reconciliation $state $snapshot $after.Items $counts $config
                 Save-SyncState $state $config.Paths.StateFile
+                if ($Unattended) {
+                    Write-UnattendedProgress $verification @($submitted | Where-Object Stage -eq 'Confirmed').Count -Finished
+                }
                 foreach ($record in $state.Tracks.Values) { Remove-OwnedArtifacts $record $state $config $counts }
             }
         }

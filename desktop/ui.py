@@ -10,12 +10,12 @@ from . import runtime, schedule
 
 
 class Window:
-    def __init__(self, config):
+    def __init__(self, config, start_in_tray=False):
         self.config = config
         self.root = tk.Tk()
         self.root.title("Music-Sync")
-        self.root.geometry("620x480")
-        self.root.minsize(560, 460)
+        self.root.geometry("680x630")
+        self.root.minsize(620, 600)
         self.events = queue.Queue()
         self.tray = None
         self.tray_color = "#4fc3a1"
@@ -25,58 +25,78 @@ class Window:
         self.schedule_loaded = False
         self.schedule_busy = False
         self.schedule_timer = None
+        self.next_run = ""
         self.playlist = tk.StringVar()
         self.stage = tk.StringVar(value="Checking status…")
         self.outcome = tk.StringVar(value="No sync recorded yet.")
         self.schedule_text = tk.StringVar(value="Checking schedule…")
         self.hours = tk.StringVar(value="24")
         self.start = tk.StringVar(value="09:00")
+        self.progress_text = tk.StringVar()
+        self.start_in_tray = tk.BooleanVar(value=False)
         self._build()
         self._start_tray()
+        try:
+            self.start_in_tray.set(runtime.tray_start_enabled(config))
+        except (OSError, ValueError, RuntimeError):
+            pass
+        if start_in_tray and self.tray:
+            self.root.withdraw()
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self._refresh()
         self._load_schedule()
         self.root.after(200, self._drain)
 
     def _build(self):
+        self.root.configure(bg="#edf1f0")
         style = ttk.Style(self.root)
-        if "vista" in style.theme_names():
-            style.theme_use("vista")
-        style.configure("Title.TLabel", font=("Segoe UI", 20, "bold"))
-        style.configure("Heading.TLabel", font=("Segoe UI", 11, "bold"))
-        style.configure("Body.TLabel", font=("Segoe UI", 10))
-        frame = ttk.Frame(self.root, padding=24)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure("TButton", font=("Segoe UI", 10), padding=(12, 7))
+        style.configure("Accent.TButton", background="#54cba8", foreground="#102c30", font=("Segoe UI", 10, "bold"))
+        style.map("Accent.TButton", background=[("disabled", "#c5d1cd"), ("active", "#71d8b8")])
+        style.configure("Mint.Horizontal.TProgressbar", troughcolor="#344b59", background="#66d6b2", borderwidth=0, thickness=7)
+        frame = tk.Frame(self.root, bg="#edf1f0", padx=28, pady=22)
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Music-Sync", style="Title.TLabel").pack(anchor="w")
-        ttk.Frame(frame, height=18).pack()
-        status = ttk.LabelFrame(frame, text="Sync status", padding=14)
+        header = tk.Frame(frame, bg="#edf1f0")
+        header.pack(fill="x", pady=(0, 16))
+        tk.Label(header, text="Music-Sync", bg="#edf1f0", fg="#142e3a", font=("Segoe UI", 21, "bold")).pack(side="left")
+        self.settings_button = ttk.Button(header, text="Settings", command=self._settings)
+        self.settings_button.pack(side="right")
+        status = tk.Frame(frame, bg="#17313f", padx=22, pady=18)
         status.pack(fill="x")
-        ttk.Label(status, textvariable=self.playlist, style="Heading.TLabel", wraplength=500).pack(anchor="w")
-        ttk.Label(status, textvariable=self.stage, style="Body.TLabel", wraplength=500).pack(anchor="w", pady=(8, 0))
-        ttk.Label(status, textvariable=self.outcome, style="Body.TLabel", wraplength=500).pack(anchor="w", pady=(5, 0))
-        actions = ttk.Frame(frame)
-        actions.pack(fill="x", pady=14)
-        self.sync_button = ttk.Button(actions, text="Sync now", command=self._sync)
+        tk.Label(status, textvariable=self.playlist, bg="#17313f", fg="#d9f5e9", font=("Segoe UI", 11, "bold"), anchor="w", wraplength=560, justify="left").pack(fill="x")
+        tk.Label(status, textvariable=self.stage, bg="#17313f", fg="#ffffff", font=("Segoe UI", 19, "bold"), anchor="w", wraplength=560, justify="left").pack(fill="x", pady=(8, 2))
+        tk.Label(status, textvariable=self.progress_text, bg="#17313f", fg="#c8e1dd", font=("Segoe UI", 10), anchor="w").pack(fill="x")
+        self.progress_bar = ttk.Progressbar(status, style="Mint.Horizontal.TProgressbar", maximum=100, mode="determinate")
+        self.progress_bar.pack(fill="x", pady=(10, 0))
+        actions = tk.Frame(frame, bg="#edf1f0")
+        actions.pack(fill="x", pady=(16, 14))
+        self.sync_button = ttk.Button(actions, text="Sync now", style="Accent.TButton", command=self._sync)
         self.sync_button.pack(side="left")
-        ttk.Button(actions, text="Setup and review…", command=self._setup).pack(side="left", padx=8)
-        sched = ttk.LabelFrame(frame, text="Automatic sync", padding=14)
-        sched.pack(fill="x")
-        ttk.Label(sched, textvariable=self.schedule_text, wraplength=500).pack(anchor="w", pady=(0, 10))
-        row = ttk.Frame(sched)
+        self.review_button = ttk.Button(actions, text="Guided review", command=self._setup)
+        self.review_button.pack(side="left", padx=8)
+        tk.Label(frame, text="LAST SYNC", bg="#edf1f0", fg="#4b656a", font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x")
+        tk.Label(frame, textvariable=self.outcome, bg="#edf1f0", fg="#193440", font=("Segoe UI", 10), wraplength=600, anchor="w", justify="left").pack(fill="x", pady=(2, 14))
+        tk.Frame(frame, bg="#cad8d5", height=1).pack(fill="x")
+        tk.Label(frame, text="Automatic sync", bg="#edf1f0", fg="#142e3a", font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x", pady=(12, 0))
+        tk.Label(frame, textvariable=self.schedule_text, bg="#edf1f0", fg="#38585d", font=("Segoe UI", 10), anchor="w").pack(fill="x", pady=(2, 8))
+        row = tk.Frame(frame, bg="#edf1f0")
         row.pack(fill="x")
-        ttk.Label(row, text="Every").pack(side="left")
+        tk.Label(row, text="Every", bg="#edf1f0", fg="#193440", font=("Segoe UI", 10)).pack(side="left")
         ttk.Entry(row, textvariable=self.hours, width=5).pack(side="left", padx=5)
-        ttk.Label(row, text="hours, starting at").pack(side="left")
+        tk.Label(row, text="hours, starting at", bg="#edf1f0", fg="#193440", font=("Segoe UI", 10)).pack(side="left")
         ttk.Entry(row, textvariable=self.start, width=7).pack(side="left", padx=5)
-        ttk.Label(row, text="(HH:MM)").pack(side="left")
-        buttons = ttk.Frame(sched)
-        buttons.pack(anchor="w", pady=(10, 0))
+        tk.Label(row, text="(HH:MM)", bg="#edf1f0", fg="#38585d", font=("Segoe UI", 10)).pack(side="left")
+        buttons = tk.Frame(frame, bg="#edf1f0")
+        buttons.pack(fill="x", pady=(9, 0))
         self.save_button = ttk.Button(buttons, text="Save schedule", command=self._save_schedule)
         self.save_button.pack(side="left")
         self.pause_button = ttk.Button(buttons, text="Pause schedule", command=self._pause_schedule)
         self.pause_button.pack(side="left", padx=8)
+        tk.Checkbutton(frame, text="Start in tray at sign-in", variable=self.start_in_tray, command=self._set_start_in_tray, bg="#edf1f0", fg="#193440", activebackground="#edf1f0", selectcolor="#ffffff", font=("Segoe UI", 10)).pack(anchor="w", pady=(8, 0))
         self.tray_hint = tk.StringVar()
-        ttk.Label(frame, textvariable=self.tray_hint, wraplength=500).pack(anchor="w", pady=(16, 0))
+        tk.Label(frame, textvariable=self.tray_hint, bg="#edf1f0", fg="#38585d", font=("Segoe UI", 9), anchor="w", wraplength=600).pack(fill="x")
 
     def _tray_image(self, color):
         from PIL import Image, ImageDraw
@@ -94,6 +114,7 @@ class Window:
             image = self._tray_image("#4fc3a1")
             menu = pystray.Menu(
                 pystray.MenuItem("Open", lambda: self.events.put(("open", None)), default=True),
+                pystray.MenuItem(lambda item: "Next sync: " + self.next_run, None, enabled=False, visible=lambda item: not self.busy and bool(self.next_run)),
                 pystray.MenuItem("Sync now", lambda: self.events.put(("sync", None))),
                 pystray.MenuItem("Quit", lambda: self.events.put(("quit", None))),
             )
@@ -105,6 +126,8 @@ class Window:
             self.tray_hint.set("Notification area unavailable. Closing this window quits Music-Sync.")
 
     def _refresh(self):
+        if runtime.window_requested(self.config):
+            self._show()
         try:
             data = json.loads(self.config.read_text(encoding="utf-8-sig"))
             name = data.get("PlaylistName", "") if isinstance(data, dict) else ""
@@ -119,10 +142,32 @@ class Window:
         try:
             status = runtime.read_status(self.config)
             self.busy = bool(status.get("running"))
-            self.stage.set(("Running: " if self.busy else "Status: ") + (status.get("stage") or ("Starting…" if self.busy else status.get("result") or "Ready")))
+            if self.busy:
+                heading = status.get("stage") or "Starting…"
+            elif not self.config_ready:
+                heading = "Configuration needed"
+            elif status.get("result") in ("Failed", "Needs attention"):
+                heading = "Review needed"
+            else:
+                heading = "Ready to sync"
+            self.stage.set(heading)
+            current, total, unit = status.get("current"), status.get("total"), status.get("unit", "")
+            valid = self.busy and isinstance(current, int) and isinstance(total, int) and total >= 0 and 0 <= current <= total
+            self.progress_text.set(f"{current} of {total} {unit}".strip() if valid else "")
+            if valid:
+                self.progress_bar.pack(fill="x", pady=(10, 0))
+                self.progress_bar.configure(value=100 * current / total if total else 0)
+            else:
+                self.progress_bar.pack_forget()
+            if status.get("result") in ("Failed", "Needs attention") or not self.config_ready:
+                self.review_button.pack(side="left", padx=8)
+                self.review_button.configure(text="Guided review" if self.config_ready else "Set up")
+            else:
+                self.review_button.pack_forget()
             if self.tray:
-                title = "Music-Sync — " + (status.get("stage") or status.get("result") or "Ready")
+                title = "Music-Sync — " + ((status.get("stage") or "Starting") + (f" · {current}/{total} {unit}" if valid else "") if self.busy else ("Next sync: " + self.next_run if self.next_run else "Ready"))
                 color = "#f5bd5b" if self.busy else "#e77c72" if status.get("result") in ("Failed", "Needs attention") else "#4fc3a1"
+                title = title[:127]
                 if title != self.tray_title:
                     self.tray.title = self.tray_title = title
                 if color != self.tray_color:
@@ -136,11 +181,11 @@ class Window:
                     finished = datetime.fromisoformat(finished).astimezone().strftime("%b %d, %Y %I:%M %p")
                 except ValueError:
                     pass
-            self.outcome.set("Last sync: " + " · ".join(x for x in (result, detail, finished) if x) if result or detail or finished else "No sync recorded yet.")
+            self.outcome.set(" · ".join(x for x in (result, detail, finished) if x) if result or detail or finished else "No sync recorded yet.")
         except (OSError, ValueError):
             self.stage.set("Status unavailable")
         self.sync_button.configure(state="disabled" if self.busy or not self.config_ready else "normal")
-        self.root.after(2000, self._refresh)
+        self.root.after(400 if self.busy else 2000, self._refresh)
 
     def _sync(self):
         if self.busy or not self.config_ready:
@@ -155,9 +200,25 @@ class Window:
 
     def _setup(self):
         try:
-            runtime.open_setup(self.config)
+            if self.config_ready:
+                runtime.open_setup(self.config)
+            else:
+                runtime.open_settings(self.config)
         except OSError as exc:
             messagebox.showerror("Unable to open setup", str(exc), parent=self.root)
+
+    def _settings(self):
+        try:
+            runtime.open_settings(self.config)
+        except OSError as exc:
+            messagebox.showerror("Unable to open settings", str(exc), parent=self.root)
+
+    def _set_start_in_tray(self):
+        try:
+            runtime.set_tray_start(self.config, self.start_in_tray.get())
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.start_in_tray.set(not self.start_in_tray.get())
+            messagebox.showerror("Unable to update sign-in", str(exc), parent=self.root)
 
     def _task(self, operation, show_error=True):
         if self.schedule_busy:
@@ -227,6 +288,9 @@ class Window:
                     self.save_button.configure(state="normal")
                     self.pause_button.configure(state="disabled")
                     if kind == "schedule_error":
+                        self.next_run = ""
+                        if self.tray:
+                            self.tray.update_menu()
                         self.schedule_text.set("Schedule unavailable.")
                         if value[1]:
                             messagebox.showerror("Schedule", value[0], parent=self.root)
@@ -237,13 +301,26 @@ class Window:
                             self.schedule_loaded = True
                         enabled = value.get("enabled")
                         self.pause_button.configure(state="normal" if enabled else "disabled")
-                        self.schedule_text.set("Enabled · Next run: " + (value.get("next_run") or "Pending") if enabled else "Paused")
+                        next_value = value.get("next_run") or ""
+                        self.next_run = ""
+                        delay = 900000
+                        if enabled and next_value:
+                            try:
+                                next_time = datetime.fromisoformat(next_value).astimezone()
+                                self.next_run = next_time.strftime("%b %d, %Y %I:%M %p")
+                                seconds = (next_time - datetime.now().astimezone()).total_seconds()
+                                delay = max(10000, min(900000, int((seconds + 5) * 1000)))
+                            except ValueError:
+                                self.next_run = next_value
+                        self.schedule_text.set("Next sync: " + (self.next_run or "Pending") if enabled else "Schedule paused")
+                        if self.tray:
+                            self.tray.update_menu()
                         if enabled:
-                            self.schedule_timer = self.root.after(900000, self._load_schedule)
+                            self.schedule_timer = self.root.after(delay, self._load_schedule)
         except queue.Empty:
             pass
         self.root.after(200, self._drain)
 
 
-def run(config):
-    Window(config).root.mainloop()
+def run(config, start_in_tray=False):
+    Window(config, start_in_tray=start_in_tray).root.mainloop()

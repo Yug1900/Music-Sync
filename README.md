@@ -36,9 +36,11 @@ py -3 -m venv .venv
 .\.venv\Scripts\pythonw.exe .\Music-Sync.pyw
 ```
 
-On first use, choose **Setup and review**, then **Start** in the guided workflow. Complete and verify your first live import there. After that, **Sync now** prepares eligible tracks in the background. The same menu handles uncertain matches and manual import recovery. To use a different configuration, append `--config "C:\path\to\config.json"` when launching the desktop app.
+Open **Settings** to configure the playlist or edit an existing configuration. Complete the first live import in the guided workflow to verify Apple Music's copy behavior. If a sync needs a decision, open the guided workflow from the desktop to review matches or recover a pending import. To use another configuration, append `--config "C:\path\to\config.json"` to the launch command.
 
-Closing the window hides it in the notification area. Use the tray menu to reopen or quit. Quitting lets an active worker finish. To run while the window is closed or the app has quit, enter an interval of 1–744 whole hours and a local start time under **Automatic sync**, then save the schedule. Windows runs it under your signed-in account. **Pause schedule** stops future runs. Keep this checkout and its virtual environment in place while the schedule is active. The final iPod transfer remains manual in Apple Devices.
+**Sync now** runs in the background. The window shows the active stage and song counts as the worker scans the managed library. Closing the window keeps the icon in the Windows notification area. Hover over it for current progress or the next scheduled run. **Quit** removes the icon and lets an active worker finish.
+
+Under **Automatic sync**, enter an interval of 1–744 whole hours and a local start time. Saving the schedule lets Windows run the worker while you are signed in, even after you quit the desktop app. **Pause schedule** stops future runs. To bring the icon back automatically after signing in, enable the start-in-tray option. Opening the launcher again brings the resident window forward. Keep the checkout and its virtual environment in place while either option is enabled. The final iPod transfer remains manual in Apple Devices.
 
 ## Quick start
 
