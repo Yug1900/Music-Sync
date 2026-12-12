@@ -36,7 +36,7 @@ internal static class Ui
     {
         var dialog = new Window { Owner = Application.Current.MainWindow, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Title = title, SizeToContent = SizeToContent.Height, Width = width, MaxHeight = SystemParameters.WorkArea.Height * .9,
-            ShowInTaskbar = false, Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            ShowInTaskbar = false, Content = new SmoothScrollViewer { Content = panel },
             FontFamily = new FontFamily("Segoe UI"), FontSize = 15 };
         dialog.SetResourceReference(Control.BackgroundProperty, "Background");
         dialog.SetResourceReference(Control.ForegroundProperty, "Text");

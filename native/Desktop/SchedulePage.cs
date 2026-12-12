@@ -52,7 +52,7 @@ public sealed class SchedulePage : UserControl
         signIn.Children.Add(tray);
         var caption = Styled(new TextBlock { Text = "Keep the next sync visible in the Windows notification area.\nScheduled syncs still run when you quit the app while signed in.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) }, "Caption");
         signIn.Children.Add(caption); adoptStartup.HorizontalAlignment = HorizontalAlignment.Left; adoptStartup.Margin = new Thickness(0, 12, 0, 0); signIn.Children.Add(adoptStartup); panel.Children.Add(signIn);
-        Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        Content = new SmoothScrollViewer { Content = panel };
         hours.TextChanged += (_, _) => Describe(); start.TextChanged += (_, _) => Describe();
         save.Click += (_, _) => Save(); pause.Click += (_, _) => PauseOrResume();
         adopt.Click += (_, _) => AdoptSchedule(); adoptStartup.Click += (_, _) => AdoptStartup();

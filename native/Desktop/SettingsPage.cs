@@ -52,11 +52,7 @@ public sealed class SettingsPage : UserControl
         var header = new StackPanel();
         var tabs = new WrapPanel { Margin = new Thickness(0, 10, 0, 16) };
         AutomationProperties.SetName(tabs, "Settings sections");
-        var body = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-        };
+        var body = new SmoothScrollViewer();
         DockPanel.SetDock(header, Dock.Top);
         layout.Children.Add(header);
 

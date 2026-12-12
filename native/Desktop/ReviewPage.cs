@@ -17,7 +17,7 @@ public sealed class ReviewPage : UserControl
     {
         host = window;
         config = host.Config;
-        Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Content = new SmoothScrollViewer { Content = panel };
         panel.Children.Add(Ui.Text("Review matches", "Heading"));
         var actions = new WrapPanel { Margin = new Thickness(0,16,0,10) };
         actions.Children.Add(Ui.Action("Check matches again", () => host.Start(Mode.Reconcile)));

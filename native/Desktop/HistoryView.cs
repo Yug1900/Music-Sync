@@ -22,7 +22,7 @@ internal static class HistoryView
         }, "Link"));
         body.Children.Add(tools);
         Populate(body, host.Config, false);
-        return new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        return new SmoothScrollViewer { Content = body };
     }
 
     public static async void Populate(StackPanel panel, Config? c, bool recent)

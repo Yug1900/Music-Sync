@@ -1,6 +1,6 @@
 <UserControl x:Class="MusicSync.Overview" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
- xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Foreground="{DynamicResource Text}">
- <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+ xmlns:local="clr-namespace:MusicSync" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Foreground="{DynamicResource Text}">
+ <local:SmoothScrollViewer>
   <StackPanel Margin="2,14,6,4">
    <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -49,5 +49,5 @@
    </DockPanel>
    <StackPanel x:Name="Recent"/>
   </StackPanel>
- </ScrollViewer>
+ </local:SmoothScrollViewer>
 </UserControl>

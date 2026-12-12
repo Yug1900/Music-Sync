@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Starting a sync from the tray no longer repeats the previous run’s notification while the worker starts.
+- Mouse-wheel scrolling moves smoothly across desktop pages and respects Windows animation preferences.
+
 ## 1.2.0 (2026-12-12)
 
 ### Automatic updates for Windows

@@ -9,6 +9,13 @@ public static class WindowsChecks
         var active = new Status(true, "Scanning", 123, 700, Result: "Failed");
         if (active.Tray() != TrayState.Syncing || active.Activity() != "Scanning · 123/700")
             throw new Exception("An active run must override last run status.");
+        var previous = new Status(Result: "Success", Finished: "2026-12-11T16:20:00Z");
+        var current = new Status(Result: "Failed", Finished: "2026-12-11T16:21:00Z");
+        if (previous.CompletedSince(null) || previous.CompletedSince(previous.Finished) ||
+            active.CompletedSince(previous.Finished) || new Status().CompletedSince(previous.Finished))
+            throw new Exception("Startup and worker handoff must not replay an old result.");
+        if (!current.CompletedSince(previous.Finished) || !current.CompletedSince("") || current.CompletedSince(current.Finished))
+            throw new Exception("Notify once even if a run finishes between polls.");
         foreach (var (result, expected) in new[] { ("Failed", TrayState.Failed), ("Needs attention", TrayState.Attention),
             ("Success", TrayState.Success), ("", TrayState.Ready) })
             if (new Status(Result: result).Tray() != expected) throw new Exception("Incorrect tray state: " + result);

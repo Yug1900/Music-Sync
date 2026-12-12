@@ -7,6 +7,9 @@ public enum TrayState { Ready, Syncing, Success, Attention, Failed }
 public record Status(bool Running = false, string Stage = "", int? Current = null, int? Total = null,
     string Unit = "", string Result = "", string Detail = "", string Finished = "", DateTimeOffset? Started = null)
 {
+    public bool CompletedSince(string? lastFinished) =>
+        !Running && lastFinished != null && !string.IsNullOrEmpty(Finished) && Finished != lastFinished;
+
     public TrayState Tray() => Running ? TrayState.Syncing : Result switch
     {
         "Failed" => TrayState.Failed,
@@ -56,7 +59,8 @@ public sealed class Worker(string configPath, WindowsIntegration windows) : IPro
             state = Load();
             if (state.Running)
             {
-                state = new(Result: "Needs attention", Detail: "The last run stopped unexpectedly. Check matches before continuing.");
+                state = new(Result: "Needs attention", Detail: "The last run stopped unexpectedly. Check matches before continuing.",
+                    Finished: DateTimeOffset.Now.ToString("O"));
                 Write(state);
             }
         }

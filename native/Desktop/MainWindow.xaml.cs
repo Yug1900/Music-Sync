@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     readonly Forms.ToolStripMenuItem trayStatus = new() { Enabled = false };
     readonly Forms.ToolStripMenuItem traySchedule = new() { Enabled = false };
     Status state = new();
+    string? lastFinished;
     string upcoming = "Checking…";
     string currentPage = "";
     DateTime checkSchedule;
@@ -133,8 +134,10 @@ public partial class MainWindow : Window
             if (App.Integration.ConsumeWindowRequest()) Restore();
             if (checkSchedule <= DateTime.Now) UpdateSchedule();
             var latest = App.Runner.Read();
-            bool finished = !latest.Running && (state.Running || state.Finished != latest.Finished && state != new Status());
-            state = latest;
+            // The worker can still report the previous run while the UI shows "Checking settings".
+            bool finished = latest.CompletedSince(lastFinished);
+            if (lastFinished == null || finished) lastFinished = latest.Finished;
+            if (!localRun || latest.Running || finished) state = latest;
             if (finished)
             {
                 if (currentPage is "Overview" or "Review" or "History") Go(currentPage);
@@ -183,11 +186,13 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (localRun || App.Runner.Read().Running) { Restore(); Go("Overview"); return; }
+            var previous = App.Runner.Read();
+            if (localRun || previous.Running) { Restore(); Go("Overview"); return; }
             if (Page.Content is SettingsPage settings && !settings.CanLeave()) return;
             ReadConfig();
             if (Config == null) { Restore(); Go("Settings"); return; }
             if (!Go("Overview", true)) return;
+            lastFinished = previous.Finished;
             localRun = true;
             state = new(true, "Checking settings");
             Refresh();
@@ -195,13 +200,12 @@ public partial class MainWindow : Window
             {
                 if (mode == Mode.Sync && await Task.Run(() => Journal.Load(Config).CopyBehaviorValidated))
                 {
-                    string previous = App.Runner.Read().Finished;
                     App.Integration.StartWorker();
                     for (int i = 0; i < 50; i++)
                     {
                         await Task.Delay(100);
                         var reported = App.Runner.Read();
-                        if (reported.Running || reported.Finished != previous) break;
+                        if (reported.Running || reported.CompletedSince(previous.Finished)) break;
                         if (i == 49) throw new IOException("The worker did not report its status. Check History before retrying.");
                     }
                 }
@@ -297,6 +301,6 @@ public partial class MainWindow : Window
         }));
         links.Children.Add(Ui.Action("Quit Music-Sync", Quit, "Link"));
         panel.Children.Add(links);
-        return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        return new SmoothScrollViewer { Content = panel };
     }
 }
