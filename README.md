@@ -15,9 +15,11 @@ The project grew out of a Tidal → SoulSync → Navidrome setup for an iPod tou
 
 This project was developed with AI assistance. Read the [AI disclaimer](#ai-disclaimer) before using it with your library.
 
-## Native Windows desktop preview
+## Windows desktop
 
-This branch includes a self-contained C# and WPF application. Run **Music-Sync-Setup.exe** to install it for your account, then open **Music-Sync** from Start. The installer includes .NET, FFmpeg and ffprobe. The native build runs without Python or PowerShell. For portable use, keep the `ffmpeg` folder beside the executable. [Native build, setup and migration guide](native/README.md).
+[Download the Windows x64 installer](https://github.com/Yug1900/Music-Sync/releases/latest/download/Music-Sync-Setup.exe) · [Changelog](CHANGELOG.md)
+
+Run **Music-Sync-Setup.exe** to install it for your account, then open **Music-Sync** from Start. The installer includes .NET, FFmpeg and ffprobe. The native build runs without Python or PowerShell. For portable use, keep the `ffmpeg` folder beside the executable. [Native build, setup and migration guide](native/README.md).
 
 The existing Python and PowerShell versions remain available as a fallback. Quit the older tray app before opening the same configuration here. Use **Preview** to compare results before starting a real sync. A separate checkout still shares your Windows configuration and journal.
 

@@ -1,10 +1,10 @@
 # Music-Sync for Windows
 
-The WPF preview uses the same local Apple Music workflow as the original desktop app. The installer includes the .NET runtime, FFmpeg and ffprobe. Installation works offline and leaves Windows PATH unchanged. The native app never invokes the project’s PowerShell or Python code.
+The WPF app uses the same local Apple Music workflow as the original desktop app. The installer includes the .NET runtime, FFmpeg and ffprobe. Installation works offline and leaves Windows PATH unchanged. The native app never invokes the project’s PowerShell or Python code.
 
 ## Install on Windows
 
-Quit the tray app and let any workers finish. Run `dist\Music-Sync-Setup.exe` to install for the current account. The installer puts the application in `%LOCALAPPDATA%\Programs\Music-Sync`, adds a Start menu entry and offers a desktop shortcut. Neither shortcut starts a sync. Run the installer again to upgrade in place.
+Quit the tray app and let any workers finish. Download and run [Music-Sync-Setup.exe](https://github.com/Yug1900/Music-Sync/releases/latest/download/Music-Sync-Setup.exe) to install for the current account. The installer puts the application in `%LOCALAPPDATA%\Programs\Music-Sync`, adds a Start menu entry and offers a desktop shortcut. Neither shortcut starts a sync. Run the installer again to upgrade in place.
 
 Windows **Settings → Apps → Installed apps → Music-Sync → Uninstall** removes the program, its installer shortcuts and matching scheduled tasks and sign-in shortcuts targeting the installed copy. Your settings, saved credentials, journal and reports remain in place. The app does not move a portable installation or change its launch targets automatically.
 

@@ -1,0 +1,24 @@
+# Changelog
+
+## 1.1.0 (2026-12-12)
+
+### Windows desktop
+
+- Install Music-Sync for your Windows account and open it from Start. The offline x64 installer includes .NET, FFmpeg and ffprobe, along with the FFmpeg license, source and build recipes. It leaves Windows PATH unchanged.
+- Set up Navidrome, load playlists and find Apple Music folders in Settings. Advanced options allow custom audio tools.
+- Follow progress by song in the new C# and WPF app. The tray icon shows whether Music-Sync is ready, running, finished, needs attention or failed. Hover for progress and the next run.
+- Schedule syncs at intervals of 1–744 hours while signed in. Starting the tray app at sign-in is optional.
+
+### Matching and imports
+
+- Preview changes, review uncertain matches, exclude failed tracks and inspect past runs. Recheck pending imports before retrying a handoff.
+- Resolve Navidrome virtual paths when one original FLAC matches the reported size and metadata. Ambiguous matches stay blocked. **Review → Check matches again** retries failed mappings without importing.
+- Convert to 16-bit, 44.1 kHz ALAC, preserve artwork and metadata, and verify Apple Music’s managed copy before confirming an import. The first handoff requires approval unless the journal already records a verified copy.
+
+### Installing or upgrading
+
+Quit the previous tray app and wait for active syncs to finish. Run **Music-Sync-Setup.exe**, then open **Music-Sync** from Start. The installer is unsigned and Windows may show a warning.
+
+Existing JSON settings and sync history stay in place. If you used a Python or portable build, pause its schedule first and use **Schedule** to switch existing tasks and sign-in shortcuts. PowerShell settings require manual entry. Run **Preview** before resuming syncs.
+
+Apple Music for Windows is still required. Use Apple Devices for the final manual iPod sync.
