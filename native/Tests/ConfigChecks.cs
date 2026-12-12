@@ -32,6 +32,19 @@ public static class ConfigChecks
             Expect<InvalidDataException>(() => Paths.Source(expanded, "/music/Album/01.flac:extra"));
             Expect<InvalidDataException>(() => Paths.Source(expanded, "/music/Album/01.mp3"));
 
+            var customDir = Directory.CreateDirectory(Path.Combine(root, "custom"));
+            foreach (string name in new[] { "ffmpeg", "ffprobe" })
+            {
+                var custom = Path.Combine(customDir.FullName, name + ".exe");
+                Expect<FileNotFoundException>(() => Config.ResolveTool(custom, name));
+                File.WriteAllText(custom, "");
+                Check(Config.ResolveTool(custom, name) == custom, "explicit tool path wins");
+                var bundle = Path.Combine(AppContext.BaseDirectory, "ffmpeg", name + ".exe");
+                if (File.Exists(bundle))
+                    Check(Config.ResolveTool(name, name) == bundle && Config.ResolveTool(name + ".exe", name) == bundle,
+                        "prefer bundled " + name + " over PATH");
+            }
+
             var media = Path.Combine(root, "Apple Music", "Media");
             var import = Path.Combine(media, "Automatically Add to Apple Music");
             Directory.CreateDirectory(media);

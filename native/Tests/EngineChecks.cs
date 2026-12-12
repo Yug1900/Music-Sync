@@ -36,6 +36,7 @@ public static class EngineChecks
             c.Paths.Reports = Path.Combine(root, "Reports");
             Directory.CreateDirectory(c.Source.Root);
             Directory.CreateDirectory(c.AppleMusic.ImportFolder);
+            c.Validate();
             var existing = Path.Combine(c.AppleMusic.MediaFolder, "existing.m4a");
             c.Source.ApiPathPrefix = "/music/";
             Directory.CreateDirectory(Path.GetDirectoryName(source)!);

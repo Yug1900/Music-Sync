@@ -326,7 +326,7 @@ public sealed class Config
             throw new DirectoryNotFoundException($"The configured {name} directory is unavailable.");
     }
 
-    private static string ResolveTool(string value, string name)
+    internal static string ResolveTool(string value, string name)
     {
         Require(value, "Tools." + name);
         string executable = value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? value : value + ".exe";
@@ -338,6 +338,10 @@ public sealed class Config
         }
         else
         {
+            var bundled = Path.Combine(AppContext.BaseDirectory, "ffmpeg", executable);
+            if (executable.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(bundled))
+                return bundled;
+
             string searchPath = Environment.GetEnvironmentVariable("PATH") ?? "";
             foreach (string directory in searchPath.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
@@ -349,6 +353,6 @@ public sealed class Config
                     return candidate;
             }
         }
-        throw new FileNotFoundException($"{name} executable is unavailable. Configure its full path.");
+        throw new FileNotFoundException($"{name} is unavailable. Reinstall Music-Sync or select the executable in Settings → Advanced → Audio tools.");
     }
 }

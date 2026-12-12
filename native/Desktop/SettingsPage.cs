@@ -241,9 +241,15 @@ public sealed class SettingsPage : UserControl
         });
         Options("Audio tools", () =>
         {
-            FilePicker("FFmpeg executable", config.Tools.FFmpeg, value => config.Tools.FFmpeg = value);
-            FilePicker("FFprobe executable", config.Tools.FFprobe, value => config.Tools.FFprobe = value);
-            Caption("Use an executable on PATH or choose its full path.");
+            Caption("The installer includes both tools. Choose custom executables only if you need a different version.");
+            var encoder = FilePicker("FFmpeg executable", config.Tools.FFmpeg, value => config.Tools.FFmpeg = value);
+            var probe = FilePicker("FFprobe executable", config.Tools.FFprobe, value => config.Tools.FFprobe = value);
+            fields.Children.Add(Button("Use default tools", () =>
+            {
+                var defaults = new Config.ToolSettings();
+                encoder.Text = defaults.FFmpeg;
+                probe.Text = defaults.FFprobe;
+            }));
         });
         Options("Track matching", () =>
         {
@@ -458,7 +464,7 @@ public sealed class SettingsPage : UserControl
         return dialog.ShowDialog(Window.GetWindow(this)) == true ? dialog.FolderName : null;
     });
 
-    private void FilePicker(string label, string value, Action<string> commit) => Edit(label, value, commit, _ =>
+    private TextBox FilePicker(string label, string value, Action<string> commit) => Edit(label, value, commit, _ =>
     {
         var dialog = new OpenFileDialog { Title = label, CheckFileExists = true, Filter = "Windows executables (*.exe)|*.exe" };
         return dialog.ShowDialog() == true ? dialog.FileName : null;

@@ -20,7 +20,7 @@ AppMutex=Local\MusicSync.Desktop.Running
 CloseApplications=no
 OutputDir=..\dist
 OutputBaseFilename=Music-Sync-Setup
-Compression=none
+Compression=lzma2/fast
 
 [Messages]
 SetupAppRunningError=Quit Music-Sync from the tray and wait for any sync to finish before continuing.%n%nClick OK to retry or Cancel to exit.
@@ -30,7 +30,20 @@ UninstallAppRunningError=Quit Music-Sync from the tray and wait for any sync to 
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
-Source: "{#Payload}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}"; DestDir: "{app}"; Flags: ignoreversion nocompression
+Source: "..\dist\ffmpeg\ffmpeg.exe"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\ffprobe.exe"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\avcodec-63.dll"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\avdevice-63.dll"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\avfilter-12.dll"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\avformat-63.dll"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\avutil-61.dll"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\swresample-7.dll"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\swscale-10.dll"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\COPYING.*"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\FFmpeg-NOTICE.txt"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion
+Source: "..\dist\ffmpeg\ffmpeg-source.tar.gz"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion nocompression
+Source: "..\dist\ffmpeg\ffmpeg-scripts.tar.gz"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion nocompression
 
 [Icons]
 Name: "{userprograms}\Music-Sync"; Filename: "{app}\{#AppExe}"

@@ -9,8 +9,8 @@ public static class AudioChecks
         try
         {
             var c = new Config();
-            c.Tools.FFmpeg = "ffmpeg.exe";
-            c.Tools.FFprobe = "ffprobe.exe";
+            c.Tools.FFmpeg = Config.ResolveTool(c.Tools.FFmpeg, "FFmpeg");
+            c.Tools.FFprobe = Config.ResolveTool(c.Tools.FFprobe, "FFprobe");
             c.AppleMusic.MediaFolder = Path.Combine(root, "Managed");
             c.AppleMusic.ImportFolder = Path.Combine(c.AppleMusic.MediaFolder, "Import");
             Directory.CreateDirectory(c.AppleMusic.ImportFolder);

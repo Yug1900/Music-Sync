@@ -5,6 +5,7 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>Music-Sync</AssemblyName>
+    <Version>1.1.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
@@ -12,4 +13,7 @@
     <Using Include="System.IO" />
     <ProjectReference Include="../Core/MusicSync.Core.csproj" />
   </ItemGroup>
+  <Target Name="StageInstallerTools" AfterTargets="Publish" Condition="'$(BundleFFmpeg)' == 'true'">
+    <MSBuild Projects="../FFmpeg.proj" Targets="Stage" Properties="ToolsDir=$(PublishDir)ffmpeg" />
+  </Target>
 </Project>

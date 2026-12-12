@@ -1,12 +1,18 @@
 # Music-Sync for Windows
 
-The WPF preview uses the same local Apple Music workflow as the original desktop app. Its executable includes the .NET runtime. Keep FFmpeg and ffprobe available on PATH or select both in Settings. The native app never invokes the project’s PowerShell or Python code.
+The WPF preview uses the same local Apple Music workflow as the original desktop app. The installer includes the .NET runtime, FFmpeg and ffprobe. Installation works offline and leaves Windows PATH unchanged. The native app never invokes the project’s PowerShell or Python code.
 
 ## Install on Windows
 
 Quit the tray app and let any workers finish. Run `dist\Music-Sync-Setup.exe` to install for the current account. The installer puts the application in `%LOCALAPPDATA%\Programs\Music-Sync`, adds a Start menu entry and offers a desktop shortcut. Neither shortcut starts a sync. Run the installer again to upgrade in place.
 
 Windows **Settings → Apps → Installed apps → Music-Sync → Uninstall** removes the program, its installer shortcuts and matching scheduled tasks and sign-in shortcuts targeting the installed copy. Your settings, saved credentials, journal and reports remain in place. The app does not move a portable installation or change its launch targets automatically.
+
+### Audio tools
+
+Music-Sync uses the bundled FFmpeg and ffprobe by default, including for scheduled runs. A custom path in **Settings → Advanced → Audio tools** takes priority. Click **Use default tools** and save to switch back. If a bundled executable is missing, the default name falls back to PATH.
+
+The installed `ffmpeg` folder contains the separate command-line tools, shared libraries, notices, license texts, FFmpeg source and build recipes. See [FFmpeg-NOTICE.txt](FFmpeg-NOTICE.txt) for version and build details.
 
 ## Set up the app
 
@@ -31,12 +37,13 @@ The old implementation remains in the repository as a compatibility reference. L
 
 ## Build and test
 
-Use the .NET 10 SDK on Windows, with FFmpeg and ffprobe installed. From the repository root run
+Use the .NET 10 SDK on Windows. The first bundled publish downloads pinned archives and verifies their SHA-256 hashes. From the repository root run
 
 ```text
 dotnet build native/MusicSync.slnx -c Release
+dotnet publish native/Desktop -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:BundleFFmpeg=true -o dist
+dotnet msbuild native/FFmpeg.proj -p:ToolsDir=Tests/bin/Release/net10.0-windows/ffmpeg
 dotnet run --project native/Tests -c Release --no-build
-dotnet publish native/Desktop -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist
 ```
 
-Build the installer with Inno Setup 6.7.3 on Windows after publishing. Run `ISCC.exe native\Music-Sync.iss` from the repository root. The output is `dist\Music-Sync-Setup.exe`. Only `dist\Music-Sync.exe` is needed for portable use. The optional symbol files help with debugging. The desktop and scheduled worker share one executable and the same state lock. Use isolated configuration, journal, reports, workspace, local test audio and dummy Apple folders for development.
+Build the installer with Inno Setup 6.7.3 on Windows after publishing. Run `ISCC.exe native\Music-Sync.iss` from the repository root. The output is `dist\Music-Sync-Setup.exe`. For a portable copy, keep `dist\Music-Sync.exe` and `dist\ffmpeg` together. The optional symbol files help with debugging. The desktop and scheduled worker share one executable and the same state lock. Use isolated configuration, journal, reports, workspace, local test audio and dummy Apple folders for development.
