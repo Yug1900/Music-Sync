@@ -47,7 +47,8 @@ internal static class Imports
 
     static string NamedPath(Config c, Song r, string root, bool collisions)
     {
-        string source = Paths.Source(c, r.Track.Path);
+        string source = string.IsNullOrEmpty(r.Source) ? Paths.Source(c, r.Track.Path) : r.Source;
+        Check(source, c.Source.Root);
         string relative = Path.ChangeExtension(Path.GetRelativePath(c.Source.Root, source), ".m4a");
         string path = Paths.Full(Path.Combine(root, relative));
         Check(path, root);

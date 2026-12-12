@@ -11,7 +11,11 @@ The WPF preview uses the same local Apple Music workflow as the original desktop
 5. **Sync now** prepares eligible FLACs and submits verified ALACs. The first live handoff requires typing `IMPORT` unless this journal already proves Apple Music’s copy behavior. An unattended worker never supplies that approval. A confirmed managed copy is the success criterion. The last step is still a manual sync in Apple Devices.
 6. If a handoff is pending, start with **Check matches again**. For an intact pending file, **Prepare manual copy** reveals a separate copy to drag into Apple Music. Recheck afterwards. Only use **Restore deleted submission** and type `RESTORE` when certain the library copy was deleted. Changing files or discarding the journal can cause duplicates.
 
+If Navidrome returns a relative, tag-based path instead of the physical filename, Music-Sync can look under the corresponding artist folder. It requires the server's byte count and one FLAC matching the title, artist, album, duration and available numbering. Missing or ambiguous matches stay blocked. **Review → Check matches again** retries failed source mappings without importing.
+
 ## Scheduling and upgrades
+
+The tray shows a gray waveform when ready, a blue arrow during a run, a green check after success, an amber exclamation mark for attention, or a red cross after failure. Hover for progress or right-click for status and the schedule.
 
 The worker runs under the signed-in user. Schedules use Windows Task Scheduler, an interval of 1–744 hours, and local time. **Start in the tray at sign-in** is independent of the schedule. Closing keeps an available tray icon. Quit leaves independent workers running. Interactive first-import approval and previews finish within the desktop process.
 

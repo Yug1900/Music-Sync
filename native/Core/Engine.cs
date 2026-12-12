@@ -103,7 +103,7 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
             report.Diagnostics.Add($"{index.Count} managed files scanned. {snapshot.Entries.Count} playlist entries.");
             progress?.Report(new("Matching playlist"));
             report.Counts.ImportsConfirmed = match.Reconcile(journal, snapshot, index);
-            if (mode == Mode.Reconcile) { journal.Save(c); return report; }
+
 
             var selected = new List<Song>();
             var eligible = journal.Current().Where(r => r.Eligible).ToList();
@@ -112,10 +112,12 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
             foreach (Song r in eligible)
             {
                 ct.ThrowIfCancellationRequested();
+                bool mappingFailure = r.Stage == "Failed" && string.IsNullOrEmpty(r.Source);
+                if (mode == Mode.Reconcile && !mappingFailure) continue;
                 try
                 {
-                    r.Source = Paths.Source(c, r.Track.Path);
-                    if (!File.Exists(r.Source)) throw new IOException("Source unavailable. Check the share and path mapping.");
+                    r.Source = await Paths.ResolveAsync(c, r.Track, ct);
+                    if (mappingFailure) r.Set("Eligible");
                     if (preview)
                     {
                         progress?.Report(new("Checking originals", checkedSources, eligible.Count, "sources checked", r.Label));
@@ -131,6 +133,7 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
             if (mode == Mode.Preview) return report;
 
             journal.Save(c);
+            if (mode == Mode.Reconcile) return report;
             Imports.Cleanup(c, journal, report.Counts.Warnings);
             if (selected.Count == 0) return report;
             if (!c.AppleMusic.CopySettingConfirmed)

@@ -14,7 +14,8 @@ public static class EngineChecks
         var ct = deadline.Token;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var serve = ServeAsync(listener, ct);
+        string source = Path.Combine(root, "Source", "Fixture Artist", "Fixture Artist - Fixture Album", "02 New Track.flac");
+        var serve = ServeAsync(listener, source, ct);
         try
         {
             var c = new Config { PlaylistName = "iPod fixture" };
@@ -36,7 +37,8 @@ public static class EngineChecks
             Directory.CreateDirectory(c.Source.Root);
             Directory.CreateDirectory(c.AppleMusic.ImportFolder);
             var existing = Path.Combine(c.AppleMusic.MediaFolder, "existing.m4a");
-            var source = Path.Combine(c.Source.Root, "02 New Track.flac");
+            c.Source.ApiPathPrefix = "/music/";
+            Directory.CreateDirectory(Path.GetDirectoryName(source)!);
             await Audio.RunAsync(c.Tools.FFmpeg,
                 ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=1",
                  "-c:a", "aac", "-metadata", "title=Existing Track", "-metadata", "artist=Fixture Artist",
@@ -61,6 +63,18 @@ public static class EngineChecks
                 saved.Tracks["existing"].Destination == existing && saved.Tracks["new"].Eligible &&
                 !saved.CopyBehaviorValidated, "Reconcile saves existing confirmation and leaves first import unproven", reconcile);
 
+            var candidate = saved.Tracks["new"];
+            candidate.Set("Failed", "Old prefix mismatch");
+            candidate.Source = "";
+            saved.Save(c);
+            var duplicate = Path.Combine(Path.GetDirectoryName(source)!, "02 New Track - duplicate.flac");
+            File.Copy(source, duplicate);
+            var ambiguous = await engine.RunAsync(Mode.Preview, ct: ct);
+            Check(ambiguous.Result.Failed == 1 && ambiguous.Counts.Selected == 0, "Duplicate originals must block selection", ambiguous);
+            File.Delete(duplicate);
+            await engine.RunAsync(Mode.Reconcile, ct: ct);
+            candidate = Journal.Load(c).Tracks["new"];
+            Check(candidate.Stage == "Eligible" && candidate.Source == source, "Recheck clears the stale mapping failure");
             var unattended = await engine.RunAsync(Mode.Sync, ct: ct);
             Check(unattended.Fatal == "" && unattended.Counts.Selected == 1 && unattended.Counts.Submitted == 0 &&
                 unattended.Counts.Warnings.Any(warning => warning.Contains("approve the first import", StringComparison.Ordinal)) &&
@@ -76,6 +90,8 @@ public static class EngineChecks
             }, () =>
             {
                 var pending = Directory.EnumerateFiles(c.AppleMusic.ImportFolder, "*.m4a", SearchOption.AllDirectories).Single();
+                Check(Path.GetRelativePath(c.AppleMusic.ImportFolder, pending) == Path.ChangeExtension(Path.GetRelativePath(c.Source.Root, source), ".m4a"),
+                    "Use the verified disk path for the import name");
                 File.Move(pending, managed);
                 tookFile = true;
                 return true;
@@ -107,7 +123,7 @@ public static class EngineChecks
         }
     }
 
-    private static async Task ServeAsync(TcpListener listener, CancellationToken ct)
+    private static async Task ServeAsync(TcpListener listener, string source, CancellationToken ct)
     {
         while (true)
         {
@@ -135,11 +151,12 @@ public static class EngineChecks
                 "POST /rest/getPlaylist.view HTTP/1.1" when new string(body).Contains("id=playlist", StringComparison.Ordinal) => """
                     "playlist":{"entry":[
                     {"id":"existing","title":"Existing Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":1,"path":"01 Existing Track.flac"},
-                    {"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":2,"path":"02 New Track.flac"}
+                    {"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":2,"size":SIZE,"path":"Fixture Artist/Fixture Album/01-02 New Track.flac"}
                     ]}
                     """,
                 _ => throw new InvalidOperationException($"Unexpected Navidrome fixture request {request}.")
             };
+            payload = payload.Replace("SIZE", new FileInfo(source).Length.ToString());
             byte[] data = Encoding.UTF8.GetBytes("{\"subsonic-response\":{\"status\":\"ok\"," + payload + "}}");
             await stream.WriteAsync(Encoding.ASCII.GetBytes(
                 $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n"), ct);

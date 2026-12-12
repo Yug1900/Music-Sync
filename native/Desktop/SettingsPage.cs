@@ -272,10 +272,10 @@ public sealed class SettingsPage : UserControl
                         lifetime.Token.ThrowIfCancellationRequested();
                         try
                         {
-                            if (File.Exists(Paths.Source(draft, entry.Path)))
+                            if (File.Exists(await Paths.ResolveAsync(draft, entry, lifetime.Token)))
                                 return "The playlist, an original FLAC, the tools, and the Apple Music folders are accessible.";
                         }
-                        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException) { }
                     }
                     return "No track in the selected playlist mapped to an accessible original FLAC. Check the source folder and API path prefix.";
                 }, lifetime.Token);

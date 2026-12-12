@@ -11,7 +11,10 @@ public partial class MainWindow : Window
 {
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     Forms.NotifyIcon? tray;
-    IDisposable? icon;
+    System.Drawing.Icon? icon;
+    TrayState trayState;
+    readonly Forms.ToolStripMenuItem trayStatus = new() { Enabled = false };
+    readonly Forms.ToolStripMenuItem traySchedule = new() { Enabled = false };
     Status state = new();
     string upcoming = "Checking…";
     string currentPage = "";
@@ -80,18 +83,21 @@ public partial class MainWindow : Window
         {
             var menu = new Forms.ContextMenuStrip();
             void Item(string label, Action click) => menu.Items.Add(label, null, (_,_) => Dispatcher.Invoke(click));
+            menu.Items.Add(trayStatus);
+            menu.Items.Add(traySchedule);
+            menu.Items.Add(new Forms.ToolStripSeparator());
             Item("Open Music-Sync", Restore);
             Item("Sync now", () => Start(Mode.Sync));
             Item("Schedule", () => { Restore(); Go("Schedule"); });
             Item("Settings", () => { Restore(); Go("Settings"); });
             menu.Items.Add(new Forms.ToolStripSeparator());
             Item("Quit", Quit);
-            var artwork = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
-            icon = artwork;
-            tray = new Forms.NotifyIcon { Text = "Music-Sync", Icon = artwork, ContextMenuStrip = menu, Visible = true };
+            trayState = TrayState.Ready;
+            icon = TrayArtwork.Create(trayState);
+            tray = new Forms.NotifyIcon { Text = "Music-Sync", Icon = icon, ContextMenuStrip = menu, Visible = true };
             tray.DoubleClick += (_,_) => Dispatcher.Invoke(Restore);
         }
-        catch { tray?.Dispose(); tray = null; }
+        catch { tray?.Dispose(); icon?.Dispose(); tray = null; }
     }
 
     void Quit()
@@ -148,9 +154,25 @@ public partial class MainWindow : Window
     {
         if (Page.Content is Overview overview) overview.Show(state, upcoming);
         if (tray == null) return;
-        string activity = state.Running ? state.Stage + (state.Total > 0 ? $" · {state.Current}/{state.Total}" : "") :
-            state.Result is "Failed" or "Needs attention" ? state.Result + " · " + upcoming : "Next sync · " + upcoming;
-        string text = "Music-Sync · " + activity;
+        if (trayState != state.Tray())
+        {
+            var previous = icon;
+            trayState = state.Tray();
+            icon = TrayArtwork.Create(trayState);
+            tray.Icon = icon;
+            previous?.Dispose();
+        }
+        string activity = state.Activity();
+        string schedule = upcoming switch
+        {
+            "Set schedule" => "No schedule",
+            "Paused" => "Schedule paused",
+            "Unavailable" => "Schedule unavailable",
+            _ => "Next sync · " + upcoming
+        };
+        trayStatus.Text = activity;
+        traySchedule.Text = schedule;
+        string text = "Music-Sync · " + activity + (state.Running ? "" : " · " + schedule);
         if (text.Length > 63) text = text[..62] + "…";
         if (tray.Text != text) tray.Text = text;
     }

@@ -2,8 +2,23 @@ using System.Text.Json;
 
 namespace MusicSync;
 
+public enum TrayState { Ready, Syncing, Success, Attention, Failed }
+
 public record Status(bool Running = false, string Stage = "", int? Current = null, int? Total = null,
-    string Unit = "", string Result = "", string Detail = "", string Finished = "", DateTimeOffset? Started = null);
+    string Unit = "", string Result = "", string Detail = "", string Finished = "", DateTimeOffset? Started = null)
+{
+    public TrayState Tray() => Running ? TrayState.Syncing : Result switch
+    {
+        "Failed" => TrayState.Failed,
+        "Needs attention" => TrayState.Attention,
+        "Success" => TrayState.Success,
+        _ => TrayState.Ready
+    };
+
+    public string Activity() => Running
+        ? Stage + (Total > 0 ? $" · {Current ?? 0}/{Total}" : "")
+        : string.IsNullOrEmpty(Result) ? "Ready" : Result;
+}
 
 public sealed class Worker(string configPath, WindowsIntegration windows) : IProgress<SyncProgress>
 {

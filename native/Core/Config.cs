@@ -189,7 +189,7 @@ public sealed class Config
         var copy = JsonSerializer.Deserialize<Config>(JsonSerializer.SerializeToUtf8Bytes(this, Json), Json)!;
         copy.loadedPath = loadedPath;
         copy.fingerprint = fingerprint;
-        copy.Source.Root = ExpandPath(Source.Root);
+        copy.Source.Root = ExpandPath(Regex.IsMatch(Source.Root, "^[a-zA-Z]:$") ? Source.Root + Path.DirectorySeparatorChar : Source.Root);
         copy.AppleMusic.MediaFolder = ExpandPath(AppleMusic.MediaFolder);
         copy.AppleMusic.ImportFolder = ExpandPath(AppleMusic.ImportFolder);
         copy.Paths.StateFile = ExpandPath(Paths.StateFile);
