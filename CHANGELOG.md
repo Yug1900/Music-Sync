@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 (2026-12-12)
 
-- Pages slide and fade into place as you navigate. The waveform and cover art animate occasionally while the window is active and idle. Windows animation and high contrast settings control these effects.
+### Smoother navigation and sync notifications
+
 - Starting a sync from the tray no longer repeats the previous run’s notification while the worker starts.
-- Mouse-wheel scrolling moves smoothly across desktop pages and respects Windows animation preferences.
+- Mouse-wheel scrolling now animates the page without recalculating its layout on every frame.
+- Pages slide and fade into place as you navigate. The waveform and cover art animate occasionally while the window is active and idle. Turning off Windows animations or enabling high contrast disables these decorative effects.
 
 ## 1.2.0 (2026-12-12)
 
