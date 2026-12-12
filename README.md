@@ -15,7 +15,13 @@ The project grew out of a Tidal → SoulSync → Navidrome setup for an iPod tou
 
 This project was developed with AI assistance. Read the [AI disclaimer](#ai-disclaimer) before using it with your library.
 
-## Requirements
+## Native Windows desktop preview
+
+This branch includes a self-contained C# and WPF application. Open **Music-Sync.exe** to use the graphical setup, sync, review, schedule and history screens. The native build runs without Python or PowerShell. Keep FFmpeg and ffprobe available. [Native build, setup and migration guide](native/README.md).
+
+The existing Python and PowerShell versions remain available as a fallback. Quit the older tray app before opening the same configuration here. Use **Preview** to compare results before starting a real sync. A separate checkout still shares your Windows configuration and journal.
+
+## Legacy requirements
 
 - **Windows with PowerShell 7.0 or later** (`pwsh.exe`). Windows PowerShell 5.1 is rejected before any workflow work begins.
 - **FFmpeg and ffprobe**, available on `PATH` or configured with full executable paths.
@@ -26,7 +32,7 @@ This project was developed with AI assistance. Read the [AI disclaimer](#ai-disc
 
 Run under your regular Windows account so Apple Music and mapped drives are available. No external converter script or extra PowerShell module is required; processing uses PowerShell 7's bundled ThreadJob module. Development tests have used PowerShell 7.6; Windows CI uses the runner's PowerShell 7.
 
-## Windows desktop app
+## Legacy Python desktop app
 
 The Python window shows your playlist, current sync stage, last result, and automatic schedule. It uses the same PowerShell 7 engine, protected configuration, and sync state as the terminal. Install Windows Python 3.10 or later with Tk support alongside the requirements above. From this checkout, run:
 
@@ -42,7 +48,7 @@ Open **Settings** to configure the playlist or edit an existing configuration. C
 
 Under **Automatic sync**, enter an interval of 1–744 whole hours and a local start time. Saving the schedule lets Windows run the worker while you are signed in, even after you quit the desktop app. **Pause schedule** stops future runs. To bring the icon back automatically after signing in, enable the start-in-tray option. Opening the launcher again brings the resident window forward. Keep the checkout and its virtual environment in place while either option is enabled. The final iPod transfer remains manual in Apple Devices.
 
-## Quick start
+## Legacy quick start
 
 Open PowerShell 7 in the project folder and run:
 

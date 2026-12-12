@@ -1,0 +1,32 @@
+# Music-Sync for Windows
+
+The WPF preview uses the same local Apple Music workflow as the original desktop app. Its executable includes the .NET runtime. Keep FFmpeg and ffprobe available on PATH or select both in Settings. The native app never invokes the project’s PowerShell or Python code.
+
+## Try the build
+
+1. Keep `Music-Sync.exe` in a stable location. Windows uses this path for schedules and shortcuts. Quit the previous tray app and let any worker finish before opening the same profile.
+2. Open the executable. It uses `%LOCALAPPDATA%\Music-Sync\Music-Sync.Config.json` by default. To launch with a different file, pass `--config "C:\path\to\settings.json"`. The first run opens Settings. Older script-based settings require manual entry. The app never executes a settings script.
+3. In **Settings**, enter the server and account. Test the connection, select one exact playlist, then use **Folders** to map the source root, optional API prefix, managed media folder and existing automatic import folder. In Apple Music, enable **Copy files to Media folder when adding to library** and confirm that choice here. Check setup and save. The JSON password is protected by Windows file permissions and remains readable to your account.
+4. Start with **Preview**. It reads the playlist, compares local managed files and checks missing originals. It writes a report and desktop status while leaving the journal and audio untouched. **Review → Check matches again** saves matches without submitting files. Review ambiguous recordings, skip uncertain ones and use **History** to inspect reports.
+5. **Sync now** prepares eligible FLACs and submits verified ALACs. The first live handoff requires typing `IMPORT` unless this journal already proves Apple Music’s copy behavior. An unattended worker never supplies that approval. A confirmed managed copy is the success criterion. The last step is still a manual sync in Apple Devices.
+6. If a handoff is pending, start with **Check matches again**. For an intact pending file, **Prepare manual copy** reveals a separate copy to drag into Apple Music. Recheck afterwards. Only use **Restore deleted submission** and type `RESTORE` when certain the library copy was deleted. Changing files or discarding the journal can cause duplicates.
+
+## Scheduling and upgrades
+
+The worker runs under the signed-in user. Schedules use Windows Task Scheduler, an interval of 1–744 hours, and local time. **Start in the tray at sign-in** is independent of the schedule. Closing keeps an available tray icon. Quit leaves independent workers running. Interactive first-import approval and previews finish within the desktop process.
+
+A different Git checkout still shares the user’s data. Before switching a live profile, pause its old task, close the old tray app, wait for outstanding work, and back up the protected JSON, state and recovery files. Compare previews against the old version. Use the explicit switch buttons in **Schedule** to adopt an existing Python task or sign-in shortcut. The app backs up their definitions under that configuration’s desktop status folder. Resume the task only after checking the target executable and first run. For rollback, close the new app and restore the old launch targets. Keep the latest journal with all handoff evidence.
+
+The old implementation remains in the repository as a compatibility reference. Local Windows tests cover generated media, loopback Navidrome and a simulated managed-folder consumer. A real import, locked-session operation and switching a live schedule still need verification on the destination machine.
+
+## Build and test
+
+Use the .NET 10 SDK on Windows, with FFmpeg and ffprobe installed. From the repository root run
+
+```text
+dotnet build native/MusicSync.slnx -c Release
+dotnet run --project native/Tests -c Release --no-build
+dotnet publish native/Desktop -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist
+```
+
+Only `dist\Music-Sync.exe` is needed from the publish folder. The optional symbol files help with debugging. The desktop and scheduled worker share one executable and the same state lock. Use isolated configuration, journal, reports, workspace, local test audio and dummy Apple folders for development.

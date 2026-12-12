@@ -1,0 +1,154 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace MusicSync;
+
+public static class EngineChecks
+{
+    public static async Task Run()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "music-sync-engine-" + Guid.NewGuid().ToString("N"));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = deadline.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var serve = ServeAsync(listener, ct);
+        try
+        {
+            var c = new Config { PlaylistName = "iPod fixture" };
+            c.Navidrome.Url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+            c.Navidrome.Username = "fixture-user";
+            c.Navidrome.Password = "fixture-secret";
+            c.Navidrome.AllowHttp = true;
+            c.Navidrome.TimeoutSeconds = 5;
+            c.Source.Root = Path.Combine(root, "Source");
+            c.AppleMusic.MediaFolder = Path.Combine(root, "Managed");
+            c.AppleMusic.ImportFolder = Path.Combine(c.AppleMusic.MediaFolder, "Import");
+            c.AppleMusic.CopySettingConfirmed = true;
+            using var current = Process.GetCurrentProcess();
+            c.AppleMusic.ProcessName = current.ProcessName;
+            c.Processing.ReserveGiB = 0;
+            c.Paths.StateFile = Path.Combine(root, "State", "journal.json");
+            c.Paths.Workspace = Path.Combine(root, "Workspace");
+            c.Paths.Reports = Path.Combine(root, "Reports");
+            Directory.CreateDirectory(c.Source.Root);
+            Directory.CreateDirectory(c.AppleMusic.ImportFolder);
+            var existing = Path.Combine(c.AppleMusic.MediaFolder, "existing.m4a");
+            var source = Path.Combine(c.Source.Root, "02 New Track.flac");
+            await Audio.RunAsync(c.Tools.FFmpeg,
+                ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=1",
+                 "-c:a", "aac", "-metadata", "title=Existing Track", "-metadata", "artist=Fixture Artist",
+                 "-metadata", "album=Fixture Album", "-metadata", "track=1", existing], "Cannot synthesize managed fixture", ct);
+            await Audio.RunAsync(c.Tools.FFmpeg,
+                ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                 "-c:a", "flac", "-sample_fmt", "s16", "-metadata", "title=New Track", "-metadata",
+                 "artist=Fixture Artist", "-metadata", "album=Fixture Album", "-metadata", "track=2", source],
+                "Cannot synthesize FLAC fixture", ct);
+
+            var engine = new Engine(c);
+            var preview = await engine.RunAsync(Mode.Preview, ct: ct, verbose: true);
+            Check(preview.Diagnostics.Any(x => x.Contains("New Track.flac")), "Detailed diagnostics include the original path", preview);
+            Check(preview.Fatal == "" && preview.Result.Status == "Preview ready" && preview.Result.Success == 1 &&
+                preview.Counts.Selected == 1, "Preview identifies one existing and one importable track", preview);
+            Check(!File.Exists(c.Paths.StateFile) && !Directory.Exists(c.Paths.Workspace) &&
+                !Directory.EnumerateFileSystemEntries(c.AppleMusic.ImportFolder).Any(), "Preview leaves journal and audio untouched");
+
+            var reconcile = await engine.RunAsync(Mode.Reconcile, ct: ct);
+            var saved = Journal.Load(c);
+            Check(reconcile.Fatal == "" && reconcile.Result.Success == 1 && reconcile.Result.Pending == 1 &&
+                saved.Tracks["existing"].Destination == existing && saved.Tracks["new"].Eligible &&
+                !saved.CopyBehaviorValidated, "Reconcile saves existing confirmation and leaves first import unproven", reconcile);
+
+            var unattended = await engine.RunAsync(Mode.Sync, ct: ct);
+            Check(unattended.Fatal == "" && unattended.Counts.Selected == 1 && unattended.Counts.Submitted == 0 &&
+                unattended.Counts.Warnings.Any(warning => warning.Contains("approve the first import", StringComparison.Ordinal)) &&
+                !Directory.Exists(c.Paths.Workspace) && !Directory.EnumerateFileSystemEntries(c.AppleMusic.ImportFolder).Any(),
+                "Unattended run waits for first-import approval", unattended);
+
+            var managed = Path.Combine(c.AppleMusic.MediaFolder, "consumed.m4a");
+            bool asked = false, tookFile = false;
+            var sync = await engine.RunAsync(Mode.Sync, (summary, selected) =>
+            {
+                asked = true;
+                return summary.Status == "Preview ready" && summary.Success == 1 && selected == 1;
+            }, () =>
+            {
+                var pending = Directory.EnumerateFiles(c.AppleMusic.ImportFolder, "*.m4a", SearchOption.AllDirectories).Single();
+                File.Move(pending, managed);
+                tookFile = true;
+                return true;
+            }, ct);
+            saved = Journal.Load(c);
+            var song = saved.Tracks["new"];
+            Check(asked && tookFile && sync.Fatal == "" && sync.Result.Status == "Success" &&
+                sync.Result.Success == 2 && sync.Counts.Submitted == 1 && sync.Counts.ImportsConfirmed == 1 &&
+                saved.CopyBehaviorValidated && song.Stage == "Confirmed" && song.Destination == managed &&
+                !File.Exists(song.Copy) && !File.Exists(song.Output) && File.Exists(source),
+                "Approved sync imports, verifies and cleans up its own workspace artifacts", sync);
+
+            var second = await engine.RunAsync(Mode.Sync, ct: ct);
+            Check(second.Fatal == "" && second.Result.Success == 2 && second.Counts.Selected == 0 &&
+                second.Counts.Submitted == 0 && File.Exists(managed) &&
+                !Directory.EnumerateFiles(c.AppleMusic.ImportFolder, "*.m4a", SearchOption.AllDirectories).Any(),
+                "Second sync leaves the verified library unchanged and does not resubmit", second);
+            c.Navidrome.Password = "a";
+            string duplicateReport = await Duplicates.RunAsync(c, null, ct);
+            using var parsed = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.ChangeExtension(duplicateReport, ".json")));
+            Check(parsed.RootElement.GetProperty("FilesScanned").GetInt32() == 2, "Duplicate reports remain valid JSON with a short credential");
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+            try { await serve; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+        }
+    }
+
+    private static async Task ServeAsync(TcpListener listener, CancellationToken ct)
+    {
+        while (true)
+        {
+            using var client = await listener.AcceptTcpClientAsync(ct);
+            using var stream = client.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            var request = await reader.ReadLineAsync(ct);
+            int bodyLength = 0;
+            while (await reader.ReadLineAsync(ct) is { Length: > 0 } line)
+            {
+                const string lengthHeader = "Content-Length:";
+                if (line.StartsWith(lengthHeader, StringComparison.OrdinalIgnoreCase))
+                    bodyLength = int.Parse(line.AsSpan(lengthHeader.Length));
+            }
+            var body = new char[bodyLength];
+            Check(await reader.ReadBlockAsync(body, ct) == body.Length, "Loopback POST body is complete");
+            string payload = request switch
+            {
+                "POST /rest/ping.view HTTP/1.1" => """
+                    "serverVersion":"fixture","version":"1.16.1"
+                    """,
+                "POST /rest/getPlaylists.view HTTP/1.1" => """
+                    "playlists":{"playlist":[{"id":"playlist","name":"iPod fixture"}]}
+                    """,
+                "POST /rest/getPlaylist.view HTTP/1.1" when new string(body).Contains("id=playlist", StringComparison.Ordinal) => """
+                    "playlist":{"entry":[
+                    {"id":"existing","title":"Existing Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":1,"path":"01 Existing Track.flac"},
+                    {"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":2,"path":"02 New Track.flac"}
+                    ]}
+                    """,
+                _ => throw new InvalidOperationException($"Unexpected Navidrome fixture request {request}.")
+            };
+            byte[] data = Encoding.UTF8.GetBytes("{\"subsonic-response\":{\"status\":\"ok\"," + payload + "}}");
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n"), ct);
+            await stream.WriteAsync(data, ct);
+        }
+    }
+
+    private static void Check(bool condition, string message, RunReport? report = null)
+    {
+        if (!condition) throw new InvalidOperationException(report is null ? message : $"{message}. {report.Describe()}");
+    }
+}

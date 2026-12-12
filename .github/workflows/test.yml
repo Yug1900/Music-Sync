@@ -15,6 +15,14 @@ jobs:
         run: |
           choco install ffmpeg --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg installation failed' }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build native desktop and run isolated sync fixtures
+        shell: cmd
+        run: |
+          dotnet build native/MusicSync.slnx -c Release || exit /b 1
+          dotnet run --project native/Tests -c Release --no-build || exit /b 1
       - name: Parse scripts and run tests
         shell: pwsh
         run: |

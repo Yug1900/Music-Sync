@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Core/MusicSync.Core.csproj" />
+  <Project Path="Desktop/MusicSync.csproj" />
+  <Project Path="Tests/MusicSync.Tests.csproj" />
+</Solution>

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="../../src/Mp4Metadata.cs" Link="Mp4Metadata.cs" />
+    <Compile Include="../../src/MediaChangeTracker.cs" Link="MediaChangeTracker.cs" />
+    <InternalsVisibleTo Include="MusicSync.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,199 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace MusicSync;
+
+public enum Mode { Sync, Preview, Reconcile, Duplicates }
+
+public sealed record Summary(string Status, int Total, int Success, int Failed, int NeedsReview, int Pending, int Excluded)
+{
+    internal static Summary Calculate(Journal state, Mode mode, string fatal)
+    {
+        var songs = state.Current().ToList();
+        var active = songs.Where(r => !r.Excluded).ToList();
+        int success = active.Count(r => r.Stage == "Confirmed"), failed = active.Count(r => r.Stage == "Failed");
+        int review = active.Count(r => r.Stage is "Review" or "Ambiguous");
+        int pending = active.Count - success - failed - review;
+        bool unresolved = state.Tracks.Values.Any(r => !r.Excluded && r.Stage != "Confirmed" && r.HandedOff);
+        string status = fatal != "" || failed > 0 ? "Failed" :
+            review > 0 || (mode != Mode.Preview && (pending > 0 || unresolved)) ? "Needs attention" :
+            mode == Mode.Preview ? "Preview ready" : "Success";
+        return new(status, songs.Count, success, failed, review, pending, songs.Count - active.Count);
+    }
+}
+
+public sealed class RunReport
+{
+    public DateTimeOffset Utc { get; set; } = DateTimeOffset.UtcNow;
+    public string Command { get; set; } = "";
+    public string Playlist { get; set; } = "";
+    public Summary Result { get; set; } = new("Starting",0,0,0,0,0,0);
+    public string Fatal { get; set; } = "";
+    public string NextAction { get; set; } = "";
+    public sealed class Counters
+    {
+        public int Selected { get; set; }
+        public int Submitted { get; set; }
+        public int ImportsConfirmed { get; set; }
+        public List<string> Warnings { get; set; } = [];
+    }
+    public Counters Counts { get; set; } = new();
+    public List<string> Diagnostics { get; set; } = [];
+    public string Describe() => Fatal != "" ? Fatal : $"{Result.Success} of {Result.Total} verified   ·   {Result.Failed} failed   ·   {Result.NeedsReview} to review   ·   {Result.Pending} pending   ·   {Result.Excluded} excluded";
+
+    public static string Redact(Config c, string value)
+    {
+        foreach (var secret in new[] { c.Navidrome.Password, c.Navidrome.Username }.Where(s => !string.IsNullOrEmpty(s)).OrderByDescending(s => s.Length))
+            value = value.Replace(secret, "[redacted]").Replace(Uri.EscapeDataString(secret), "[redacted]");
+        return value;
+    }
+
+    internal void Save(Config c, Journal state, Mode mode)
+    {
+        Result = Summary.Calculate(state, mode, Fatal);
+        NextAction = Fatal != "" ? "Resolve the error, then try again." :
+            mode == Mode.Preview ? $"{Counts.Selected} ready for import. No audio or journal was changed." :
+            Result.Status == "Success" ? "Check your device capacity and selection in Apple Devices before syncing manually." :
+            "Open Review for pending handoffs, failures and uncertain matches.";
+        var tracks = state.Tracks.Values.Where(r => r.Stage != "Confirmed" || r.Excluded).Select(r =>
+            new { Id = Redact(c,r.Track.Id), Artist = Redact(c,r.Track.Artist), Title = Redact(c,r.Track.Title), r.Stage, r.Excluded,
+                Reason = Redact(c,r.Reason), SourcePath = Redact(c,r.Source), Import = Redact(c,r.Import), Candidates = r.Candidates.Select(path => Redact(c,path)) }).ToList();
+        var folder = Directory.CreateDirectory(c.Paths.Reports);
+        string file = Path.Combine(folder.FullName, $"MusicSync-{Utc:yyyyMMddTHHmmssfff}-{Guid.NewGuid().ToString("N")[..8]}");
+        Counts.Warnings = Counts.Warnings.Select(s => Redact(c,s)).ToList();
+        var json = new { Utc, Command, Playlist = Redact(c, Playlist), Result, Counts, Fatal, NextAction, Diagnostics, Tracks = tracks };
+        File.WriteAllText(file + ".json", JsonSerializer.Serialize(json, new JsonSerializerOptions { WriteIndented = true }));
+        var lines = new List<string> { $"{Command}  ·  {json.Playlist}", Result.Status, Describe(), NextAction,
+            $"{Counts.Selected} selected   ·   {Counts.Submitted} submitted   ·   {Counts.ImportsConfirmed} verified imports", "" };
+        lines.AddRange(Counts.Warnings);
+        foreach (var t in tracks)
+        {
+            lines.Add($"[{(t.Excluded ? "Excluded" : t.Stage)}] {t.Artist} — {t.Title}   {t.Reason}");
+            if (t.Import != "") lines.Add(t.Import);
+            lines.AddRange(t.Candidates);
+        }
+        lines.AddRange(Diagnostics);
+        File.WriteAllLines(file + ".txt", lines);
+        foreach (var old in folder.EnumerateFiles("MusicSync-*"))
+            if (Regex.IsMatch(old.Name, @"^MusicSync-\d{8}T\d{9}-[a-f0-9]{8}\.(txt|json)$") &&
+                (DateTime.UtcNow - old.LastWriteTimeUtc).TotalDays > c.Processing.ReportRetentionDays && !old.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                try { old.Delete(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+}
+
+public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
+{
+    public const string Waiting = "Waiting for Apple Music";
+    public async Task<RunReport> RunAsync(Mode mode, Func<Summary,int,bool>? approve = null, Func<bool>? verifyNow = null,
+        CancellationToken ct = default, bool verbose = false)
+    {
+        progress?.Report(new("Checking settings"));
+        c.Validate();
+        using var guard = mode == Mode.Preview ? null : Journal.Lock(c);
+        var journal = Journal.Load(c);
+        var report = new RunReport { Command = mode == Mode.Preview ? "DryRun" : mode.ToString(), Playlist = c.PlaylistName };
+        var match = new Matching(c);
+        bool proven = journal.CopyBehaviorValidated;
+        try
+        {
+            progress?.Report(new("Reading playlist"));
+            Snapshot snapshot = await Navidrome.FetchAsync(c, ct);
+            using var tracker = mode == Mode.Sync ? new MediaChangeTracker(c.AppleMusic.MediaFolder) : null;
+            var index = await Audio.ScanAsync(c, progress, ct);
+            report.Diagnostics.Add($"{index.Count} managed files scanned. {snapshot.Entries.Count} playlist entries.");
+            progress?.Report(new("Matching playlist"));
+            report.Counts.ImportsConfirmed = match.Reconcile(journal, snapshot, index);
+            if (mode == Mode.Reconcile) { journal.Save(c); return report; }
+
+            var selected = new List<Song>();
+            var eligible = journal.Current().Where(r => r.Eligible).ToList();
+            bool preview = mode == Mode.Preview || (!proven && approve != null);
+            int checkedSources = 0;
+            foreach (Song r in eligible)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    r.Source = Paths.Source(c, r.Track.Path);
+                    if (!File.Exists(r.Source)) throw new IOException("Source unavailable. Check the share and path mapping.");
+                    if (preview)
+                    {
+                        progress?.Report(new("Checking originals", checkedSources, eligible.Count, "sources checked", r.Label));
+                        Audio.ValidateSource(await Audio.ProbeAsync(c, r.Source, ct));
+                    }
+                    selected.Add(r);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { r.Set("Failed", RunReport.Redact(c, ex.Message)); }
+                checkedSources++;
+            }
+            if (preview && eligible.Count != 0) progress?.Report(new("Checking originals", checkedSources, eligible.Count, "sources checked"));
+            report.Counts.Selected = selected.Count;
+            if (mode == Mode.Preview) return report;
+
+            journal.Save(c);
+            Imports.Cleanup(c, journal, report.Counts.Warnings);
+            if (selected.Count == 0) return report;
+            if (!c.AppleMusic.CopySettingConfirmed)
+            {
+                report.Counts.Warnings.Add("Enable copying in Apple Music, then confirm it in Settings.");
+                return report;
+            }
+            if (!proven)
+            {
+                if (approve == null)
+                {
+                    report.Counts.Warnings.Add("Open Music-Sync to review and approve the first import.");
+                    return report;
+                }
+                var first = new RunReport { Command = "DryRun", Playlist = c.PlaylistName };
+                first.Counts.Selected = selected.Count;
+                first.Save(c, journal, Mode.Preview);
+                if (!approve(first.Result, selected.Count))
+                {
+                    report.Counts.Warnings.Add("First import cancelled. No new audio submitted.");
+                    return report;
+                }
+            }
+            await Preparation.RunAsync(c, journal, selected, progress, ct);
+            var ready = selected.Where(r => r.Stage == "TranscodeComplete").ToList();
+            if (ready.Count == 0) return report;
+            progress?.Report(new("Starting Apple Music"));
+            await Imports.StartAsync(c, ct);
+            foreach (var r in ready)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (Imports.Submit(c, journal, r)) report.Counts.Submitted++;
+                progress?.Report(new("Submitting to Apple Music", report.Counts.Submitted, ready.Count, "tracks submitted", r.Label));
+            }
+            if (report.Counts.Submitted == 0) return report;
+            for (int left = c.AppleMusic.WaitSeconds; left > 0; left--)
+            {
+                progress?.Report(new(Waiting, Detail: $"{left/60}:{left%60:00} until verification"));
+                if (verifyNow?.Invoke() == true) break;
+                await Task.Delay(1000, ct);
+            }
+            progress?.Report(new("Verifying imports", 0, report.Counts.Submitted, "imports verified"));
+            var after = await Audio.VerifyAsync(c, index, tracker!, ct);
+            int verified = match.Reconcile(journal, snapshot, after);
+            report.Counts.ImportsConfirmed += verified;
+            journal.Save(c);
+            progress?.Report(new("Verifying imports", ready.Count(s => s.Stage == "Confirmed"), report.Counts.Submitted, "imports verified"));
+            Imports.Cleanup(c, journal, report.Counts.Warnings);
+        }
+        catch (Exception ex)
+        {
+            report.Fatal = RunReport.Redact(c, ex.Message);
+        }
+        finally
+        {
+            if (verbose)
+            {
+                report.Diagnostics.Add($"Elapsed {DateTimeOffset.UtcNow - report.Utc:g}. {c.Processing.ScanWorkers} scan workers, {c.Processing.TranscodeWorkers} conversion workers.");
+                foreach (var r in journal.Current())
+                    report.Diagnostics.Add(RunReport.Redact(c, $"[{r.Stage}] {r.Label} | source {r.Source} | submitted {r.Import} | managed {r.Destination}"));
+            }
+            report.Save(c, journal, mode);
+        }
+        return report;
+    }
+}

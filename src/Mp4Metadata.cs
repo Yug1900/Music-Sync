@@ -78,8 +78,7 @@ namespace MusicSync
             return Box(type, payload);
         }
 
-        // Read the exact iTunes freeform value when a probe does not expose it.
-        public static string ReadFreeform(string path, string key)
+        private static byte[] ReadMetadata(string path, out Atom ilst)
         {
             using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
@@ -100,31 +99,8 @@ namespace MusicSync
                         var moov = new byte[(int)size]; file.Position = offset; ReadAll(file, moov);
                         var udta = FindChild(moov, 8, moov.Length, "udta");
                         var meta = FindChild(moov, udta.Offset + 8, udta.End, "meta");
-                        var ilst = FindChild(moov, meta.Offset + 12, meta.End, "ilst");
-                        string result = null;
-                        for (int pos = ilst.Offset + 8; pos < ilst.End;)
-                        {
-                            if (ilst.End - pos < 8) throw new InvalidDataException("Invalid MP4 metadata entry.");
-                            uint entrySize = Read32(moov, pos);
-                            if (entrySize < 8 || entrySize > ilst.End - pos) throw new InvalidDataException("Invalid MP4 metadata entry size.");
-                            int end = pos + (int)entrySize;
-                            if (Encoding.ASCII.GetString(moov, pos + 4, 4) == "----")
-                            {
-                                var mean = FindChild(moov, pos + 8, end, "mean");
-                                var name = FindChild(moov, pos + 8, end, "name");
-                                var data = FindChild(moov, pos + 8, end, "data");
-                                if (mean.Size < 12 || name.Size < 12 || data.Size < 16) throw new InvalidDataException("Invalid freeform metadata.");
-                                var utf8 = new UTF8Encoding(false, true);
-                                if (utf8.GetString(moov, mean.Offset + 12, mean.Size - 12) == "com.apple.iTunes" &&
-                                    utf8.GetString(moov, name.Offset + 12, name.Size - 12) == key)
-                                {
-                                    if (result != null || Read32(moov, data.Offset + 8) != 1) throw new InvalidDataException("Ambiguous or non-text freeform metadata.");
-                                    result = utf8.GetString(moov, data.Offset + 16, data.Size - 16);
-                                }
-                            }
-                            pos = end;
-                        }
-                        return result;
+                        ilst = FindChild(moov, meta.Offset + 12, meta.End, "ilst");
+                        return moov;
                     }
                     file.Position = offset + (long)size;
                 }
@@ -132,6 +108,51 @@ namespace MusicSync
             }
         }
 
+        public static byte[] ReadCover(string path)
+        {
+            Atom ilst;
+            var moov = ReadMetadata(path, out ilst);
+            var cover = FindChild(moov, ilst.Offset + 8, ilst.End, "covr");
+            var data = FindChild(moov, cover.Offset + 8, cover.End, "data");
+            if (data.Size <= 16 || data.Size > 16 * 1024 * 1024) throw new InvalidDataException("Invalid cover size.");
+            var bytes = new byte[data.Size - 16];
+            Buffer.BlockCopy(moov, data.Offset + 16, bytes, 0, bytes.Length);
+            return bytes;
+        }
+
+        // Read the exact iTunes freeform value when a probe does not expose it.
+#nullable enable
+        public static string? ReadFreeform(string path, string key)
+        {
+            Atom ilst;
+            var moov = ReadMetadata(path, out ilst);
+            string? result = null;
+            for (int pos = ilst.Offset + 8; pos < ilst.End;)
+            {
+                if (ilst.End - pos < 8) throw new InvalidDataException("Invalid MP4 metadata entry.");
+                uint entrySize = Read32(moov, pos);
+                if (entrySize < 8 || entrySize > ilst.End - pos) throw new InvalidDataException("Invalid MP4 metadata entry size.");
+                int end = pos + (int)entrySize;
+                if (Encoding.ASCII.GetString(moov, pos + 4, 4) == "----")
+                {
+                    var mean = FindChild(moov, pos + 8, end, "mean");
+                    var name = FindChild(moov, pos + 8, end, "name");
+                    var data = FindChild(moov, pos + 8, end, "data");
+                    if (mean.Size < 12 || name.Size < 12 || data.Size < 16) throw new InvalidDataException("Invalid freeform metadata.");
+                    var utf8 = new UTF8Encoding(false, true);
+                    if (utf8.GetString(moov, mean.Offset + 12, mean.Size - 12) == "com.apple.iTunes" &&
+                        utf8.GetString(moov, name.Offset + 12, name.Size - 12) == key)
+                    {
+                        if (result != null || Read32(moov, data.Offset + 8) != 1) throw new InvalidDataException("Ambiguous or non-text freeform metadata.");
+                        result = utf8.GetString(moov, data.Offset + 16, data.Size - 16);
+                    }
+                }
+                pos = end;
+            }
+            return result;
+        }
+
+#nullable restore
         public static void Append(string path, IDictionary<string, string> tags)
         {
             if (tags.Count == 0) return;

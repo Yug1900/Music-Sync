@@ -16,3 +16,9 @@ TestResults/
 # Desktop development
 .venv/
 __pycache__/
+
+# Native desktop builds
+/dist/
+native/**/bin/
+native/**/obj/
+.vs/

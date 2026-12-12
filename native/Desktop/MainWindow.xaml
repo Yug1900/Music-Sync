@@ -1,0 +1,27 @@
+<Window x:Class="MusicSync.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Music-Sync" Width="1030" Height="710" MinWidth="700" MinHeight="500"
+ WindowStartupLocation="CenterScreen" Background="{DynamicResource Background}" Foreground="{DynamicResource Text}"
+ FontFamily="Segoe UI" FontSize="15" UseLayoutRounding="True">
+ <Grid Background="{DynamicResource Background}">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="208" x:Name="Rail"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Grid Background="{DynamicResource Sidebar}">
+      <Grid.RowDefinitions><RowDefinition Height="77"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <StackPanel Orientation="Horizontal" Margin="27,0,0,0">
+        <Path Stroke="{DynamicResource Accent}" StrokeThickness="3.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+          VerticalAlignment="Center" Data="M0,9 V19 M6,5 V23 M12,0 V28 M18,6 V22 M24,10 V18"/>
+        <TextBlock FontWeight="SemiBold" FontSize="17" VerticalAlignment="Center" Margin="11,0,0,0" x:Name="Brand" Text="Music-Sync"/>
+      </StackPanel>
+      <StackPanel Grid.Row="1">
+        <Button Style="{StaticResource Nav}" Content="Overview" Tag="&#xE80F;" Click="Navigate"/>
+        <Button Style="{StaticResource Nav}" Content="Review" Tag="&#xE8F1;" Click="Navigate"/>
+        <Button Style="{StaticResource Nav}" Content="Schedule" Tag="&#xE787;" Click="Navigate"/>
+        <Button Style="{StaticResource Nav}" Content="History" Tag="&#xE81C;" Click="Navigate"/>
+      </StackPanel>
+      <StackPanel Grid.Row="2" Margin="0,0,0,20">
+        <Button Style="{StaticResource Nav}" Content="Settings" Tag="&#xE713;" Click="Navigate"/>
+        <Button Style="{StaticResource Nav}" Content="Help" Tag="&#xE897;" Click="Navigate"/>
+      </StackPanel>
+    </Grid>
+    <ContentControl x:Name="Page" Grid.Column="1" Margin="38,32,34,26" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Focusable="False"/>
+ </Grid>
+</Window>

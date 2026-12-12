@@ -1,0 +1,128 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace MusicSync;
+
+public sealed class Song
+{
+    public required Track Track { get; set; }
+    public string Playlist { get; set; } = "";
+    public required string Stage { get; set; }
+    public string Reason { get; set; } = "";
+    public string UpdatedUtc { get; set; } = DateTime.UtcNow.ToString("O");
+    public bool Excluded { get; set; }
+    public string Source { get; set; } = "";
+    public string Copy { get; set; } = "";
+    public string CopyHash { get; set; } = "";
+    public string Output { get; set; } = "";
+    public string OutputHash { get; set; } = "";
+    public string Import { get; set; } = "";
+    public string SubmittedUtc { get; set; } = "";
+    public string Destination { get; set; } = "";
+    public string[] Candidates { get; set; } = [];
+    public object? MatchEvidence { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ImportRenameFrom { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ManualImport { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool MissingDestination { get; set; }
+    [JsonExtensionData] public Dictionary<string,JsonElement> Extra { get; set; } = [];
+
+    [JsonIgnore] public bool HandedOff => !string.IsNullOrEmpty(Import) || !string.IsNullOrEmpty(SubmittedUtc);
+    [JsonIgnore] public bool Eligible => !Excluded && !HandedOff && Stage is not ("Confirmed" or "Ambiguous" or "Review" or "Unresolved");
+    [JsonIgnore] public string Label => $"{Track.Artist} — {Track.Title}";
+
+    internal void Set(string stage, string reason = "")
+    {
+        Stage = stage;
+        Reason = reason;
+        UpdatedUtc = DateTime.UtcNow.ToString("O");
+    }
+
+    internal void Confirm(Media media, string method)
+    {
+        Destination = media.Path;
+        MatchEvidence = new { Method = method, media.Duration, media.Tags, ConfirmedUtc = DateTime.UtcNow };
+        MissingDestination = false;
+        Set("Confirmed");
+    }
+}
+
+public sealed class Journal
+{
+    public required int SchemaVersion { get; set; }
+    public required string Server { get; set; }
+    public required string MediaRoot { get; set; }
+    public required string ImportRoot { get; set; }
+    public bool CopyBehaviorValidated { get; set; }
+    public required Dictionary<string,Song> Tracks { get; set; }
+    public Snapshot? LastSnapshot { get; set; }
+    public bool Reconciled { get; set; }
+    [JsonExtensionData] public Dictionary<string,JsonElement>? Extra { get; set; }
+
+    public IEnumerable<Song> Current() =>
+        (LastSnapshot?.Entries ?? []).Select(t => t.Id).Distinct().Select(id => Tracks[id]);
+
+    internal static IDisposable Lock(Config c)
+    {
+        string path = c.Paths.StateFile + ".lock";
+        Paths.Safe(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try { return File.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException e) when ((e.HResult & 0xffff) is 32 or 33)
+        { throw new IOException("Another sync owns the library. Wait for it to finish.", e); }
+    }
+
+    internal static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+
+    public static Journal Load(Config c)
+    {
+        string path = c.Paths.StateFile, server = c.Navidrome.Url.TrimEnd('/');
+        Paths.Safe(path);
+        Journal? journal;
+        try
+        {
+            using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            journal = JsonSerializer.Deserialize<Journal>(file, Json);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            if (File.Exists(path + ".bak")) throw new InvalidDataException("The sync journal is missing. Restore its verified backup before continuing.");
+            return new() { Server = server, SchemaVersion = 1, Tracks = [], MediaRoot = c.AppleMusic.MediaFolder, ImportRoot = c.AppleMusic.ImportFolder };
+        }
+        catch (JsonException e) { throw new InvalidDataException("Cannot read the sync journal. Restore a verified backup.", e); }
+        if (journal?.SchemaVersion != 1 || journal.Server != server ||
+            !StringComparer.OrdinalIgnoreCase.Equals(journal.MediaRoot, c.AppleMusic.MediaFolder) ||
+            !StringComparer.OrdinalIgnoreCase.Equals(journal.ImportRoot, c.AppleMusic.ImportFolder))
+            throw new InvalidDataException("The sync journal belongs to another server, media folder or version. Check Settings before continuing.");
+        if (journal.Tracks is null || journal.LastSnapshot?.Entries?.Any(t => t == null || string.IsNullOrEmpty(t.Id) || !journal.Tracks.ContainsKey(t.Id)) == true ||
+            journal.Tracks.Any(pair => string.IsNullOrEmpty(pair.Key) || pair.Value?.Track?.Id != pair.Key ||
+            pair.Value.Candidates is null || pair.Value.Stage is not ("Confirmed" or "Review" or "Ambiguous" or "Unresolved" or
+                "Eligible" or "Failed" or "CopyInProgress" or "CopyComplete" or "TranscodeInProgress" or "TranscodeComplete" or "Submitted" or "SubmissionInProgress") ||
+            (pair.Value.Stage is "Submitted" or "SubmissionInProgress" && !pair.Value.HandedOff)))
+            throw new InvalidDataException("Incomplete track records. Restore a verified journal before continuing.");
+        return journal;
+    }
+
+    internal void Save(Config c)
+    {
+        string path = c.Paths.StateFile;
+        Paths.Safe(path);
+        Paths.Safe(path + ".bak");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, this);
+                stream.Flush(true);
+            }
+            if (!File.Exists(path)) { File.Move(temp, path); return; }
+            for (int i = 0; ; i++)
+            {
+                try { File.Replace(temp, path, path + ".bak", true); return; }
+                catch (IOException ex) when (i < 20 && (ex.HResult & 0xffff) is 32 or 33 or 1175) { Thread.Sleep(100); }
+            }
+        }
+        finally { File.Delete(temp); }
+    }
+}
