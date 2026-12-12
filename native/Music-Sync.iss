@@ -17,6 +17,7 @@ WizardStyle=modern dynamic
 SetupIconFile=Desktop\MusicSync.ico
 UninstallDisplayIcon={app}\{#AppExe}
 AppMutex=Local\MusicSync.Desktop.Running
+SetupMutex=Local\MusicSync.Desktop.Setup
 CloseApplications=no
 OutputDir=..\dist
 OutputBaseFilename=Music-Sync-Setup
@@ -52,7 +53,25 @@ Name: "{userdesktop}\Music-Sync"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Open Music-Sync"; Flags: nowait postinstall skipifsilent
 
+Filename: "{app}\{#AppExe}"; Parameters: "{code:RestartArgs}"; Flags: nowait skipifnotsilent; Check: IsUpdate
+
 [Code]
+function IsUpdate(): Boolean;
+var
+  Profile, Mode: String;
+begin
+  Profile := ExpandConstant('{param:PROFILE|}');
+  Mode := ExpandConstant('{param:UPDATE|}');
+  Result := ((Mode = 'tray') or (Mode = 'window')) and
+    (CompareText(ExtractFileExt(Profile), '.json') = 0) and (Pos('"', Profile) = 0);
+end;
+
+function RestartArgs(Param: String): String;
+begin
+  Result := '--config "' + ExpandConstant('{param:PROFILE|}') + '"';
+  if ExpandConstant('{param:UPDATE|}') = 'tray' then Result := '--tray ' + Result;
+end;
+
 function NoDesktopLink(): Boolean;
 begin
   Result := not FileExists(ExpandConstant('{userdesktop}\Music-Sync.lnk'));

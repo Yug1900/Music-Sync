@@ -8,6 +8,12 @@ Quit the tray app and let any workers finish. Download and run [Music-Sync-Setup
 
 Windows **Settings → Apps → Installed apps → Music-Sync → Uninstall** removes the program, its installer shortcuts and matching scheduled tasks and sign-in shortcuts targeting the installed copy. Your settings, saved credentials, journal and reports remain in place. The app does not move a portable installation or change its launch targets automatically.
 
+### Automatic updates
+
+Install version 1.2.0 or newer once to enable automatic updates. Open **Help → Updates** for the current version, a manual check or the option to disable automatic updates. Disabling updates applies to the Windows account. The installed desktop app contacts GitHub anonymously on startup and once a day while running. If a check fails, it retries after an hour. Portable builds and worker processes skip these checks.
+
+Only newer stable releases tagged `vMAJOR.MINOR.PATCH` are eligible. Music-Sync verifies the signature over the version and SHA-256 digest, checks the download and checks it again immediately before running Setup. The signing key is independent of GitHub access. New versions install when the app is hidden in the tray, syncs have finished and there are no unsaved settings or schedule edits. The app reopens with the same configuration. You can also restart from Help. If installation is interrupted, run the latest installer manually.
+
 ### Audio tools
 
 Music-Sync uses the bundled FFmpeg and ffprobe by default, including for scheduled runs. A custom path in **Settings → Advanced → Audio tools** takes priority. Click **Use default tools** and save to switch back. If a bundled executable is missing, the default name falls back to PATH.
@@ -46,4 +52,16 @@ dotnet msbuild native/FFmpeg.proj -p:ToolsDir=Tests/bin/Release/net10.0-windows/
 dotnet run --project native/Tests -c Release --no-build
 ```
 
-Build the installer with Inno Setup 6.7.3 on Windows after publishing. Run `ISCC.exe native\Music-Sync.iss` from the repository root. The output is `dist\Music-Sync-Setup.exe`. For a portable copy, keep `dist\Music-Sync.exe` and `dist\ffmpeg` together. The optional symbol files help with debugging. The desktop and scheduled worker share one executable and the same state lock. Use isolated configuration, journal, reports, workspace, local test audio and dummy Apple folders for development.
+Build the installer with Inno Setup 6.7.3 on Windows after publishing. Run `ISCC.exe native\Music-Sync.iss` from the repository root. The output is `dist\Music-Sync-Setup.exe`. For a portable copy, keep `dist\Music-Sync.exe` and `dist\ffmpeg` together. The desktop and scheduled worker share one executable and the same state lock. Use isolated configuration, journal, reports, workspace, local test audio and dummy Apple folders for development.
+
+## Publish a signed update
+
+Bump the desktop version, build the installer and test it. From the repository root on the release machine run
+
+```text
+dotnet run --file native/SignRelease.cs -- dist/Music-Sync-Setup.exe
+```
+
+The signing utility uses the existing Windows user ECDSA key named `Music-Sync Update Signing 1`. It checks the public key against the pinned release key. Keep the private key outside the repository and release assets. Losing that key requires a manual upgrade to establish a new trusted key.
+
+Create a draft GitHub release with a tag matching the printed version, prefixed by `v`. Upload both `Music-Sync-Setup.exe` and `Music-Sync-Setup.exe.sig` without renaming them. Verify the uploaded installer digest against the signing output, then publish as the latest stable release. The signature is for Music-Sync’s updater and does not provide Windows Authenticode signing.

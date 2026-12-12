@@ -21,6 +21,9 @@ public sealed class SchedulePage : UserControl
     readonly CheckBox tray = new() { Content = "Start in the tray at sign-in" };
     ScheduleInfo? schedule;
     bool loading;
+    internal bool HasChanges => schedule == null ||
+        (hours.Text != schedule.Hours.ToString(CultureInfo.InvariantCulture) ||
+         start.Text != schedule.Start.ToString("HH:mm", CultureInfo.InvariantCulture));
 
     public SchedulePage(WindowsIntegration windows, Action changed)
     {

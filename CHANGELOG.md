@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 (2026-12-12)
+
+### Automatic updates for Windows
+
+- Install **Music-Sync-Setup.exe** once to enable automatic updates. Version 1.1.0 and earlier cannot update themselves. Quit the previous tray app and wait for any sync to finish before upgrading.
+- The installed app checks GitHub for stable releases on startup and daily while running. It downloads updates in the background, waits until the window is hidden in the tray and syncs have finished, then installs and reopens with the same settings file.
+- Unsaved settings, schedule edits and other running Music-Sync instances defer installation. Portable copies and scheduled workers do not start updates.
+- Open **Help → Updates** to check now, install a pending update or turn automatic updates off.
+- The updater verifies a separate ECDSA signature and the installer’s SHA-256 checksum. The `.sig` asset is for automatic updates. Manual installation only requires the `.exe`. Windows may still warn about an unknown publisher because the installer has no Authenticode certificate.
+
 ## 1.1.0 (2026-12-12)
 
 ### Windows desktop

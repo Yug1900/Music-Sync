@@ -105,6 +105,7 @@ public partial class MainWindow : Window
         if (localRun) { Restore(); MessageBox.Show(this, "Finish the interactive run before quitting. You can close to the tray.", "Music-Sync"); return; }
         if (Page.Content is SettingsPage settings && !settings.CanLeave()) return;
         quitting = true;
+        checking?.Cancel();
         timer.Stop();
         tray?.Dispose();
         icon?.Dispose();
@@ -142,6 +143,7 @@ public partial class MainWindow : Window
             }
             Refresh();
             timer.Interval = TimeSpan.FromMilliseconds(state.Running || localRun ? 350 : 1200);
+            UpdateTick();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
@@ -261,6 +263,7 @@ public partial class MainWindow : Window
     {
         var panel = new StackPanel();
         panel.Children.Add(Ui.Text("Help & preferences","Heading"));
+        AddUpdates(panel);
         panel.Children.Add(Ui.Text("Appearance","Section",26));
         var choices = new WrapPanel { Margin = new Thickness(0,12,0,0) };
         foreach (var theme in new[] { "System", "Light", "Dark" })

@@ -21,6 +21,8 @@ This project was developed with AI assistance. Read the [AI disclaimer](#ai-disc
 
 Run **Music-Sync-Setup.exe** to install it for your account, then open **Music-Sync** from Start. The installer includes .NET, FFmpeg and ffprobe. The native build runs without Python or PowerShell. For portable use, keep the `ffmpeg` folder beside the executable. [Native build, setup and migration guide](native/README.md).
 
+Install version 1.2.0 or newer once to enable automatic updates. The installed app checks for signed releases on startup and daily while running, then updates when idle in the tray. Use **Help → Updates** to check now or turn automatic updates off.
+
 The existing Python and PowerShell versions remain available as a fallback. Quit the older tray app before opening the same configuration here. Use **Preview** to compare results before starting a real sync. A separate checkout still shares your Windows configuration and journal.
 
 ## Legacy requirements

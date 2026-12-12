@@ -21,6 +21,7 @@ public sealed class SettingsPage : UserControl
     private readonly CancellationTokenSource lifetime = new();
     private string storedPassword;
     private bool dirty;
+    internal bool HasChanges => dirty;
     private bool checking;
 
     public SettingsPage(string configPath, Action saved, Action chooseConfig)

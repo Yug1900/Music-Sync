@@ -7,7 +7,30 @@ namespace MusicSync;
 public partial class App : Application
 {
     // The installer checks for any running window or worker before replacing the executable.
-    readonly Mutex installerGuard = new(false, @"Local\MusicSync.Desktop.Running");
+    const string Guard = @"Local\MusicSync.Desktop.Running";
+    Mutex? installerGuard;
+
+    internal bool StartInstaller(System.Diagnostics.ProcessStartInfo start)
+    {
+        installerGuard?.Dispose();
+        installerGuard = null;
+        bool started = false;
+        try
+        {
+            if (Mutex.TryOpenExisting(Guard, out var other))
+            {
+                other.Dispose();
+                return false;
+            }
+            using var installer = System.Diagnostics.Process.Start(start);
+            started = installer != null;
+            return started;
+        }
+        finally
+        {
+            if (!started) installerGuard = new Mutex(false, Guard);
+        }
+    }
     IDisposable? instance;
     public static string ConfigPath { get; private set; } = "";
     public static WindowsIntegration Integration { get; private set; } = null!;
@@ -20,6 +43,15 @@ public partial class App : Application
         bool worker = e.Args.Contains("--worker");
         try
         {
+            // A scheduled launch can coincide with setup replacing the bundled tools.
+            var deadline = DateTime.UtcNow.AddMinutes(3);
+            while (Mutex.TryOpenExisting(@"Local\MusicSync.Desktop.Setup", out var setup))
+            {
+                setup.Dispose();
+                if (DateTime.UtcNow > deadline) throw new IOException("Close Music-Sync Setup and try again.");
+                Thread.Sleep(500);
+            }
+            installerGuard = new Mutex(false, Guard);
             var args = e.Args.ToList();
             var i = args.IndexOf("--config");
             ConfigPath = i < 0 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -81,7 +113,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         instance?.Dispose();
-        installerGuard.Dispose();
+        installerGuard?.Dispose();
         base.OnExit(e);
     }
 }

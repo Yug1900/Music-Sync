@@ -1,5 +1,7 @@
 using MusicSync;
 
+await UpdateChecks.Run();
+Console.WriteLine("Signed update checks passed.");
 WindowsChecks.Run();
 DuplicateChecks.Run();
 await ConfigChecks.Run();
