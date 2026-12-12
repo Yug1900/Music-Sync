@@ -16,10 +16,9 @@ public sealed class SettingsPage : UserControl
     private readonly bool readable;
     private StackPanel fields = null!;
     private readonly List<Action> read = [];
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 12) };
-    private readonly ComboBox playlists = new() { Visibility = Visibility.Collapsed, MinWidth = 140, MaxWidth = 320 };
+    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+    private readonly ComboBox playlists = new() { IsEditable = true, IsTextSearchEnabled = false };
     private readonly CancellationTokenSource lifetime = new();
-    private readonly TextBox playlistName;
     private string storedPassword;
     private bool dirty;
     private bool checking;
@@ -48,9 +47,9 @@ public sealed class SettingsPage : UserControl
             loadError = ex.Message;
         }
 
-        var layout = new DockPanel { MaxWidth = 840, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var layout = new DockPanel { MaxWidth = 840 };
         var header = new StackPanel();
-        var tabs = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
+        var tabs = new WrapPanel { Margin = new Thickness(0, 10, 0, 16) };
         AutomationProperties.SetName(tabs, "Settings sections");
         var body = new ScrollViewer
         {
@@ -59,8 +58,6 @@ public sealed class SettingsPage : UserControl
         };
         DockPanel.SetDock(header, Dock.Top);
         layout.Children.Add(header);
-        layout.Children.Add(body);
-        Content = layout;
 
         var sections = new List<(Button Tab, StackPanel Fields)>();
         void Select(Button tab, StackPanel page)
@@ -68,10 +65,10 @@ public sealed class SettingsPage : UserControl
             foreach (var section in sections)
             {
                 bool active = section.Tab == tab;
-                section.Tab.SetResourceReference(StyleProperty, active ? "Primary" : "Link");
+                section.Tab.SetResourceReference(ForegroundProperty, active ? "Accent" : "Muted");
+                section.Tab.SetResourceReference(BackgroundProperty, active ? "Selected" : "Background");
                 AutomationProperties.SetItemStatus(section.Tab, active ? "Selected" : "");
             }
-
             if (body.Content != page)
             {
                 body.Content = page;
@@ -81,139 +78,210 @@ public sealed class SettingsPage : UserControl
 
         void Tab(string label)
         {
-            var page = new StackPanel { Margin = new Thickness(0, 0, 12, 12) };
-            var tab = new Button { Content = label, Margin = new Thickness(0, 2, 8, 2), MinWidth = 76 };
+            var page = new StackPanel { Margin = new Thickness(0, 0, 12, 8) };
+            var tab = new Button { Content = label, Margin = new Thickness(0, 2, 6, 2) };
             tab.SetResourceReference(StyleProperty, "Link");
+            tab.Padding = new Thickness(15, 7, 15, 7);
             tab.Click += (_, _) => Select(tab, page);
             sections.Add((tab, page));
             tabs.Children.Add(tab);
             fields = page;
         }
+
+        void Options(string title, Action fill, bool expanded = false)
+        {
+            var parent = fields;
+            fields = new StackPanel { Margin = new Thickness(0, 6, 0, 4) };
+            var group = new Expander { Header = title, Content = fields, IsExpanded = expanded,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 2) };
+            parent.Children.Add(group);
+            fill();
+            fields = parent;
+        }
+
         Unloaded += (_, _) => lifetime.Cancel();
         bool setup = string.IsNullOrWhiteSpace(config.PlaylistName);
-        header.Children.Add(Label(setup ? "Set up Music Sync" : "Settings", "Heading"));
-        header.Children.Add(Label(configPath, "Caption"));
+        header.Children.Add(Label(setup ? "Set up Music-Sync" : "Settings", "Heading"));
+        header.Children.Add(tabs);
+
+        var footer = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        layout.Children.Add(footer);
+        layout.Children.Add(body);
+        Content = layout;
+        var divider = new Border { Height = 1 };
+        divider.SetResourceReference(Border.BackgroundProperty, "Border");
+        footer.Children.Add(divider);
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var bar = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var actions = new WrapPanel();
+        DockPanel.SetDock(actions, Dock.Right);
         var save = Button("Save settings", Save);
         save.SetResourceReference(StyleProperty, "Primary");
         var check = Button("Check setup", async () => await CheckAsync(false));
         save.IsEnabled = check.IsEnabled = readable;
-        actions.Children.Add(save);
         actions.Children.Add(check);
-        var choose = Button("Choose config", chooseConfig);
-        choose.SetResourceReference(StyleProperty, "Link");
-        actions.Children.Add(choose);
-        header.Children.Add(actions);
-        header.Children.Add(status);
-        header.Children.Add(tabs);
+        actions.Children.Add(save);
+        bar.Children.Add(actions);
+        bar.Children.Add(status);
+        footer.Children.Add(bar);
         if (loadError is not null)
             SetStatus(loadError, error: true);
         else if (setup)
-            SetStatus("Test the server and select a playlist. You can save settings before setup is complete.");
+            SetStatus("Connect to Navidrome, choose a playlist, then set up your folders.");
 
         Tab("Server");
+        Section("Navidrome");
         Edit("Server URL", config.Navidrome.Url, value => config.Navidrome.Url = value);
-        Edit("Username", config.Navidrome.Username, value => config.Navidrome.Username = value);
         storedPassword = config.Navidrome.Password;
         var password = new PasswordBox();
-        var clear = new CheckBox { Content = "Clear stored password", Margin = new Thickness(0, 4, 0, 0) };
+        var clear = new CheckBox { Content = "Remove saved password", Margin = new Thickness(0, 6, 0, 6) };
         password.PasswordChanged += (_, _) => dirty = true;
         clear.Checked += (_, _) => { dirty = true; password.IsEnabled = false; };
         clear.Unchecked += (_, _) => { dirty = true; password.IsEnabled = true; };
+        var server = fields;
+        var credentials = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+        server.Children.Add(credentials);
+        fields = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
+        credentials.Children.Add(fields);
+        Edit("Username", config.Navidrome.Username, value => config.Navidrome.Username = value);
+        fields = new StackPanel { Margin = new Thickness(8, 0, 0, 0) };
+        credentials.Children.Add(fields);
         Row("Password", password);
-        fields.Children.Add(clear);
-        if (config.Navidrome.Password.Length != 0)
-            Caption("Leave the password field blank to keep the stored password.");
-        read.Add(() =>
-        {
-            if (clear.IsChecked == true)
-                config.Navidrome.Password = "";
-            else
-                config.Navidrome.Password = password.Password.Length == 0 ? storedPassword : password.Password;
-        });
+        fields = server;
+        if (storedPassword.Length != 0)
+            Caption("Leave the password blank to keep your saved password.");
+        read.Add(() => config.Navidrome.Password = clear.IsChecked == true ? "" :
+            password.Password.Length == 0 ? storedPassword : password.Password);
 
-        playlistName = Edit("Exact playlist name", config.PlaylistName, value => config.PlaylistName = value);
-        var playlistTools = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-        AutomationProperties.SetName(playlists, "Available playlists");
-        playlists.SelectionChanged += (_, _) =>
-        {
-            if (playlists.SelectedItem is string name)
-                playlistName.Text = name;
-        };
-        var connection = Button("Test connection and load playlists", async () => await CheckAsync(true));
+        Section("Playlist");
+        var connection = Button("Load playlists", async () => await CheckAsync(true));
         connection.IsEnabled = readable;
-        playlistTools.Children.Add(connection);
-        playlistTools.Children.Add(playlists);
-        fields.Children.Add(playlistTools);
-        Edit("Authentication mode", config.Navidrome.AuthMode, value => config.Navidrome.AuthMode = value);
-        Toggle("Allow HTTP", config.Navidrome.AllowHttp, value => config.Navidrome.AllowHttp = value);
-        Number("Request timeout (seconds)", config.Navidrome.TimeoutSeconds, value => config.Navidrome.TimeoutSeconds = value, 1);
+        playlists.Text = config.PlaylistName;
+        playlists.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => { if (playlists.IsLoaded) dirty = true; }));
+        read.Add(() => config.PlaylistName = playlists.Text);
+        Row("Choose a playlist or type its exact name", playlists, connection);
 
+        Options("Connection options", () =>
+        {
+            const string token = "Username and password (token)";
+            var auth = new ComboBox { ItemsSource = new[] { token },
+                SelectedIndex = config.Navidrome.AuthMode.Equals("TokenPassword", StringComparison.OrdinalIgnoreCase) ? 0 : -1 };
+            auth.SelectionChanged += (_, _) => dirty = true;
+            Row("Authentication mode", auth);
+            read.Add(() =>
+            {
+                if (auth.SelectedIndex != 0)
+                    throw new InvalidDataException("Select token authentication under Server → Connection options.");
+                config.Navidrome.AuthMode = "TokenPassword";
+            });
+            Toggle("Allow unencrypted HTTP on a trusted network", config.Navidrome.AllowHttp, value => config.Navidrome.AllowHttp = value);
+            Number("Request timeout (seconds)", config.Navidrome.TimeoutSeconds, value => config.Navidrome.TimeoutSeconds = value, 1);
+            if (storedPassword.Length != 0) fields.Children.Add(clear);
+        }, !config.Navidrome.AuthMode.Equals("TokenPassword", StringComparison.OrdinalIgnoreCase));
         connectionFields.AddRange(read);
+
         Tab("Folders");
-        Folder("Source library folder", config.Source.Root, value => config.Source.Root = value);
-        Edit("API path prefix", config.Source.ApiPathPrefix, value => config.Source.ApiPathPrefix = value);
-        Section("Apple Music");
-        Folder("Apple Music media folder", config.AppleMusic.MediaFolder, value => config.AppleMusic.MediaFolder = value);
-        Folder("Automatically Add to Apple Music folder", config.AppleMusic.ImportFolder, value => config.AppleMusic.ImportFolder = value);
-        Toggle("I enabled Copy files to Media folder when adding to library",
+        Section("Original music");
+        Folder("Source folder or network drive with your FLAC files", config.Source.Root, value => config.Source.Root = value);
+        Options("Server path mapping", () =>
+        {
+            Caption("If Navidrome reports /music/Artist/Album, enter /music/ here. Leave blank for relative paths.");
+            Edit("API path prefix (optional)", config.Source.ApiPathPrefix, value => config.Source.ApiPathPrefix = value);
+        });
+        var find = new Button { Content = "Find folders" };
+        find.SetResourceReference(StyleProperty, "Link");
+        Section("Apple Music", find);
+        Caption("Check the media location in Apple Music → Settings → Files.");
+        var media = Folder("Media folder", config.AppleMusic.MediaFolder, value => config.AppleMusic.MediaFolder = value);
+        var import = Folder("Automatically Add to Apple Music", config.AppleMusic.ImportFolder, value => config.AppleMusic.ImportFolder = value);
+        Toggle("I enabled “Copy files to Media folder when adding to library” in Apple Music",
             config.AppleMusic.CopySettingConfirmed, value => config.AppleMusic.CopySettingConfirmed = value);
-        Caption("Find the media folder and copy setting in Apple Music > Settings > Files.");
-        var launch = Edit("Apple Music launch target", config.AppleMusic.LaunchTarget, value => config.AppleMusic.LaunchTarget = value);
-        fields.Children.Add(Button("Find Apple Music", () =>
+
+        find.Click += (_, _) =>
         {
             try
             {
-                string target = WindowsIntegration.DiscoverAppleMusic();
-                if (target.Length == 0)
-                    SetStatus("Apple Music could not be located. You can open it manually before an import.", error: true);
-                else
-                    launch.Text = target;
+                var pair = Config.AppleMusicSettings.FindFolders(media.Text, Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
+                if (import.Text.Length != 0 && !string.Equals(Environment.ExpandEnvironmentVariables(import.Text), pair.Import, StringComparison.OrdinalIgnoreCase)
+                    && MessageBox.Show("Replace the import folder with " + pair.Import + "?", "Apple Music folders",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                media.Text = pair.Media;
+                import.Text = pair.Import;
+                SetStatus("Found both Apple Music folders. Check the paths before saving.");
             }
             catch (Exception ex) { SetStatus(ex.Message, error: true); }
-        }));
-        Edit("Apple Music process name", config.AppleMusic.ProcessName, value => config.AppleMusic.ProcessName = value);
-        Number("Batch verification wait (seconds)", config.AppleMusic.WaitSeconds, value => config.AppleMusic.WaitSeconds = value, 180, 300);
+        };
 
         Tab("Advanced");
-        Section("Tools");
-        FilePicker("FFmpeg executable", config.Tools.FFmpeg, value => config.Tools.FFmpeg = value);
-        FilePicker("FFprobe executable", config.Tools.FFprobe, value => config.Tools.FFprobe = value);
-        Caption("Use an executable on PATH or choose its full path.");
-
-        Section("Matching");
-        Decimal("Duration tolerance (seconds)", config.Matching.DurationToleranceSeconds, value => config.Matching.DurationToleranceSeconds = value, 0, 10);
-        string[] forms = ["FormC", "FormD", "FormKC", "FormKD"];
-        var normalization = new ComboBox
+        Caption("The defaults work for most libraries. Expand a section to make changes.");
+        Options("Settings file", () =>
         {
-            ItemsSource = forms,
-            SelectedItem = forms.FirstOrDefault(form => form.Equals(config.Matching.UnicodeNormalization, StringComparison.OrdinalIgnoreCase))
-        };
-        normalization.SelectionChanged += (_, _) => dirty = true;
-        Row("Unicode normalization", normalization);
-        read.Add(() =>
+            Caption(configPath);
+            fields.Children.Add(Button("Open another settings file…", chooseConfig));
+        }, !readable);
+        Options("Apple Music startup and verification", () =>
         {
-            if (normalization.SelectedItem is not string form)
-                throw new InvalidDataException("Choose FormC, FormD, FormKC, or FormKD normalization.");
-            config.Matching.UnicodeNormalization = form;
+            Caption("Leave the launch target blank if you open Apple Music yourself.");
+            var launch = Edit("Apple Music launch target", config.AppleMusic.LaunchTarget, value => config.AppleMusic.LaunchTarget = value);
+            fields.Children.Add(Button("Find Apple Music", () =>
+            {
+                try
+                {
+                    string target = WindowsIntegration.DiscoverAppleMusic();
+                    if (target.Length == 0)
+                        SetStatus("Apple Music could not be located. You can open it manually before an import.", error: true);
+                    else
+                        launch.Text = target;
+                }
+                catch (Exception ex) { SetStatus(ex.Message, error: true); }
+            }));
+            Edit("Apple Music process name", config.AppleMusic.ProcessName, value => config.AppleMusic.ProcessName = value);
+            Number("Batch verification wait (seconds)", config.AppleMusic.WaitSeconds, value => config.AppleMusic.WaitSeconds = value, 180, 300);
         });
-        Toggle("Ignore case", config.Matching.IgnoreCase, value => config.Matching.IgnoreCase = value);
-        Toggle("Collapse whitespace", config.Matching.CollapseWhitespace, value => config.Matching.CollapseWhitespace = value);
-
-        Tab("Storage");
-        Edit("State file", config.Paths.StateFile, value => config.Paths.StateFile = value);
-        Folder("Workspace", config.Paths.Workspace, value => config.Paths.Workspace = value);
-        Folder("Reports", config.Paths.Reports, value => config.Paths.Reports = value);
-        Edit("Shortcut path", config.Paths.Shortcut, value => config.Paths.Shortcut = value);
-        Caption("Leave the shortcut path blank to use your Windows Desktop.");
-
-        Section("Processing");
-        Number("Copy workers", config.Processing.CopyWorkers, value => config.Processing.CopyWorkers = value, 1, 1);
-        Number("Transcode workers", config.Processing.TranscodeWorkers, value => config.Processing.TranscodeWorkers = value, 1, 8);
-        Number("Scan workers", config.Processing.ScanWorkers, value => config.Processing.ScanWorkers = value, 1, 8);
-        Decimal("Additional free space (GiB)", config.Processing.ReserveGiB, value => config.Processing.ReserveGiB = value, 0);
-        Number("Report retention (days)", config.Processing.ReportRetentionDays, value => config.Processing.ReportRetentionDays = value, 1);
+        Options("Audio tools", () =>
+        {
+            FilePicker("FFmpeg executable", config.Tools.FFmpeg, value => config.Tools.FFmpeg = value);
+            FilePicker("FFprobe executable", config.Tools.FFprobe, value => config.Tools.FFprobe = value);
+            Caption("Use an executable on PATH or choose its full path.");
+        });
+        Options("Track matching", () =>
+        {
+            Decimal("Duration tolerance (seconds)", config.Matching.DurationToleranceSeconds, value => config.Matching.DurationToleranceSeconds = value, 0, 10);
+            string[] forms = ["FormC", "FormD", "FormKC", "FormKD"];
+            var normalization = new ComboBox
+            {
+                ItemsSource = forms,
+                SelectedItem = forms.FirstOrDefault(form => form.Equals(config.Matching.UnicodeNormalization, StringComparison.OrdinalIgnoreCase))
+            };
+            normalization.SelectionChanged += (_, _) => dirty = true;
+            Row("Unicode normalization", normalization);
+            read.Add(() =>
+            {
+                if (normalization.SelectedItem is not string form)
+                    throw new InvalidDataException("Choose FormC, FormD, FormKC, or FormKD normalization.");
+                config.Matching.UnicodeNormalization = form;
+            });
+            Toggle("Ignore case", config.Matching.IgnoreCase, value => config.Matching.IgnoreCase = value);
+            Toggle("Collapse whitespace", config.Matching.CollapseWhitespace, value => config.Matching.CollapseWhitespace = value);
+        });
+        Options("Local files and reports", () =>
+        {
+            Caption("The state file tracks prior imports. Changing it can cause duplicate submissions.");
+            Edit("State file", config.Paths.StateFile, value => config.Paths.StateFile = value);
+            Folder("Workspace", config.Paths.Workspace, value => config.Paths.Workspace = value);
+            Folder("Reports", config.Paths.Reports, value => config.Paths.Reports = value);
+            Edit("Shortcut path", config.Paths.Shortcut, value => config.Paths.Shortcut = value);
+            Caption("Leave the shortcut path blank to use your Windows Desktop.");
+        });
+        Options("Processing", () =>
+        {
+            Number("Copy workers", config.Processing.CopyWorkers, value => config.Processing.CopyWorkers = value, 1, 1);
+            Number("Transcode workers", config.Processing.TranscodeWorkers, value => config.Processing.TranscodeWorkers = value, 1, 8);
+            Number("Scan workers", config.Processing.ScanWorkers, value => config.Processing.ScanWorkers = value, 1, 8);
+            Decimal("Additional free space (GiB)", config.Processing.ReserveGiB, value => config.Processing.ReserveGiB = value, 0);
+            Number("Report retention (days)", config.Processing.ReportRetentionDays, value => config.Processing.ReportRetentionDays = value, 1);
+        });
         Select(sections[0].Tab, sections[0].Fields);
     }
 
@@ -255,8 +323,10 @@ public sealed class SettingsPage : UserControl
             if (connectionOnly)
             {
                 var names = await Navidrome.PlaylistsAsync(draft, lifetime.Token);
+                var previous = playlists.Text;
                 playlists.ItemsSource = names;
-                playlists.Visibility = names.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                playlists.Text = previous;
+                if (names.Count != 0 && playlists.IsVisible) playlists.IsDropDownOpen = true;
                 SetStatus(names.Count == 0 ? "Connected. This account has no playlists." : "Connected. Choose the exact playlist from the list.");
             }
             else
@@ -266,20 +336,20 @@ public sealed class SettingsPage : UserControl
                     draft.Validate();
                     var snapshot = await Navidrome.FetchAsync(draft, lifetime.Token);
                     if (snapshot.Entries.Count == 0)
-                        return "The selected playlist is empty. Add a track to check source mapping.";
+                        return (Message: "The selected playlist is empty. Add a track to check source mapping.", Error: true);
                     foreach (var entry in snapshot.Entries)
                     {
                         lifetime.Token.ThrowIfCancellationRequested();
                         try
                         {
                             if (File.Exists(await Paths.ResolveAsync(draft, entry, lifetime.Token)))
-                                return "The playlist, an original FLAC, the tools, and the Apple Music folders are accessible.";
+                                return (Message: "Playlist, original FLAC, tools and Apple Music folders are accessible.", Error: false);
                         }
                         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException) { }
                     }
-                    return "No track in the selected playlist mapped to an accessible original FLAC. Check the source folder and API path prefix.";
+                    return (Message: "No original FLAC found. Check Folders → Source folder and Server path mapping.", Error: true);
                 }, lifetime.Token);
-                SetStatus(result);
+                SetStatus(result.Message, result.Error);
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -301,14 +371,26 @@ public sealed class SettingsPage : UserControl
 
     private readonly List<Action> connectionFields = [];
 
-    private void Section(string title)
+    private void Section(string title, Button? action = null)
     {
         var text = Label(title, "Section");
-        text.Margin = new Thickness(0, 6, 0, 8);
-        fields.Children.Add(text);
+        var row = new DockPanel { Margin = new Thickness(0, fields.Children.Count == 0 ? 0 : 14, 0, 6) };
+        if (action != null)
+        {
+            DockPanel.SetDock(action, Dock.Right);
+            row.Children.Add(action);
+        }
+        text.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(text);
+        fields.Children.Add(row);
     }
 
-    private void Caption(string text) => fields.Children.Add(Label(text, "Caption"));
+    private void Caption(string text)
+    {
+        var caption = Label(text, "Caption");
+        caption.Margin = new Thickness(0, 0, 0, 9);
+        fields.Children.Add(caption);
+    }
 
     private static TextBlock Label(string text, string? style = null)
     {
@@ -340,7 +422,9 @@ public sealed class SettingsPage : UserControl
         var row = new DockPanel { Margin = new Thickness(0, 3, 0, 8) };
         if (browse is not null)
         {
-            AutomationProperties.SetName(browse, "Browse for " + label);
+            browse.Margin = new Thickness(10, 0, 0, 0);
+            browse.Padding = new Thickness(14, 6, 14, 6);
+            if (browse.Content is "Browse…") AutomationProperties.SetName(browse, "Browse for " + label);
             DockPanel.SetDock(browse, Dock.Right);
             row.Children.Add(browse);
         }
@@ -348,26 +432,33 @@ public sealed class SettingsPage : UserControl
         fields.Children.Add(row);
     }
 
-    private TextBox Edit(string label, string initial, Action<string> commit, Func<string?>? choose = null)
+    private TextBox Edit(string label, string initial, Action<string> commit, Func<string, string?>? choose = null)
     {
         var input = new TextBox { Text = initial };
+        if (choose is not null)
+        {
+            input.VerticalContentAlignment = VerticalAlignment.Center;
+            input.SetBinding(ToolTipProperty, new System.Windows.Data.Binding("Text") { Source = input });
+        }
         input.TextChanged += (_, _) => dirty = true;
         read.Add(() => commit(input.Text));
         Row(label, input, choose is null ? null : Button("Browse…", () =>
         {
-            if (choose() is string path)
-                input.Text = path;
+            try { if (choose(input.Text) is string path) input.Text = path; }
+            catch (Exception ex) { SetStatus(ex.Message, error: true); }
         }));
         return input;
     }
 
-    private void Folder(string label, string value, Action<string> commit) => Edit(label, value, commit, () =>
+    private TextBox Folder(string label, string value, Action<string> commit) => Edit(label, value, commit, current =>
     {
-        var dialog = new OpenFolderDialog { Title = label };
-        return dialog.ShowDialog() == true ? dialog.FolderName : null;
+        var start = Environment.ExpandEnvironmentVariables(current);
+        if (start.Length == 2 && start[1] == ':') start += @"\";
+        var dialog = new OpenFolderDialog { Title = label, InitialDirectory = start };
+        return dialog.ShowDialog(Window.GetWindow(this)) == true ? dialog.FolderName : null;
     });
 
-    private void FilePicker(string label, string value, Action<string> commit) => Edit(label, value, commit, () =>
+    private void FilePicker(string label, string value, Action<string> commit) => Edit(label, value, commit, _ =>
     {
         var dialog = new OpenFileDialog { Title = label, CheckFileExists = true, Filter = "Windows executables (*.exe)|*.exe" };
         return dialog.ShowDialog() == true ? dialog.FileName : null;

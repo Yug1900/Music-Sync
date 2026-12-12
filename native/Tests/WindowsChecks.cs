@@ -4,7 +4,7 @@ public static class WindowsChecks
 {
     public static void Run()
     {
-        string config = Path.Combine(Path.GetTempPath(), "Music-Sync-check-" + Guid.NewGuid(), "config.json");
+        string config = Path.Combine(Path.GetTempPath(), "Music-Sync check " + Guid.NewGuid(), "config.json");
         var integration = new WindowsIntegration(config);
         var active = new Status(true, "Scanning", 123, 700, Result: "Failed");
         if (active.Tray() != TrayState.Syncing || active.Activity() != "Scanning · 123/700")
@@ -14,6 +14,22 @@ public static class WindowsChecks
             if (new Status(Result: result).Tray() != expected) throw new Exception("Incorrect tray state: " + result);
         if (!integration.StatusPath.EndsWith(Path.Combine("desktop", Path.GetFileName(Path.GetDirectoryName(integration.StatusPath)!), "status.json"))) throw new Exception("Invalid status path");
         if (WindowsIntegration.Quote("C:\\a b\\") != "\"C:\\a b\\\\\"") throw new Exception("Invalid command line quoting");
+        string portable = Path.Combine(Path.GetTempPath(), "Portable", "Music-Sync.exe");
+        string installed = Path.Combine(Path.GetTempPath(), "Installed", "Music-Sync.exe");
+        string python = Path.Combine(Path.GetTempPath(), "Python", "pythonw.exe");
+        string launcher = WindowsIntegration.Quote(Path.Combine(Path.GetTempPath(), "Portable", "Music-Sync.pyw"));
+        string configArg = " --config " + WindowsIntegration.Quote(config);
+        foreach (string mode in new[] { "--worker", "--tray" })
+        {
+            string args = mode + configArg;
+            if (!integration.IsLegacyTarget(portable, args, mode, installed) ||
+                !integration.IsLegacyTarget(python, launcher + " " + args, mode, installed) ||
+                integration.IsLegacyTarget(installed.ToUpperInvariant(), args, mode, installed) ||
+                integration.IsLegacyTarget(portable, args + " --sync", mode, installed) ||
+                integration.IsLegacyTarget(portable, "--sync" + configArg, mode, installed) ||
+                integration.IsLegacyTarget(portable, mode + " --config " + WindowsIntegration.Quote(config + ".other"), mode, installed))
+                throw new Exception("Incorrect recognition of Music-Sync " + mode + " target.");
+        }
         try { integration.SaveSchedule(0, new TimeOnly(9, 0)); throw new Exception("Invalid interval accepted"); } catch (ArgumentOutOfRangeException) { }
     }
 }

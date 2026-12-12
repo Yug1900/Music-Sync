@@ -32,7 +32,7 @@ public sealed class WindowsIntegration(string configPath)
         dynamic actions = task.Definition.Actions;
         if (actions.Count != 1) return true;
         dynamic action = actions.Item(1);
-        return !string.Equals((string)action.Path, Exe, StringComparison.OrdinalIgnoreCase);
+        return !IsCurrentTarget((string)action.Path, Exe);
     }
     public ScheduleInfo GetSchedule()
     {
@@ -74,7 +74,7 @@ public sealed class WindowsIntegration(string configPath)
         if (Legacy(task))
         {
             dynamic action = task.Definition.Actions.Item(1);
-            if (task.Definition.Actions.Count != 1 || !IsLegacyTarget((string)action.Path, (string)action.Arguments, "--worker"))
+            if (task.Definition.Actions.Count != 1 || !IsLegacyTarget((string)action.Path, (string)action.Arguments, "--worker", Exe))
                 throw new InvalidOperationException("Cannot pause a task owned by another program.");
         }
         task.Enabled = false;
@@ -82,16 +82,25 @@ public sealed class WindowsIntegration(string configPath)
     [DllImport("shell32.dll", SetLastError = true)]
     static extern IntPtr CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string commandLine, out int count);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
-    bool IsLegacyTarget(string target, string arguments, string mode)
+    static bool IsCurrentTarget(string target, string executable) =>
+        Path.IsPathFullyQualified(target) && Normalize(target) == Normalize(executable);
+
+    internal bool IsLegacyTarget(string target, string arguments, string mode, string executable)
     {
-        if (!string.Equals(Path.GetFileName(target), "pythonw.exe", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!Path.IsPathFullyQualified(target) || IsCurrentTarget(target, executable)) return false;
+        string name = Path.GetFileName(target);
+        bool python = string.Equals(name, "pythonw.exe", StringComparison.OrdinalIgnoreCase);
+        if (!python && !string.Equals(name, "Music-Sync.exe", StringComparison.OrdinalIgnoreCase)) return false;
         IntPtr argv = CommandLineToArgvW("dummy " + arguments, out int count);
         if (argv == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         try
         {
             var args = Enumerable.Range(1, count - 1).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size)) ?? "").ToArray();
-            return args.Length == 4 && string.Equals(Path.GetFileName(args[0]), "Music-Sync.pyw", StringComparison.OrdinalIgnoreCase) &&
-                args[1] == mode && args[2] == "--config" && string.Equals(Normalize(args[3]), Normalize(config), StringComparison.Ordinal);
+            int modeIndex = python ? 1 : 0;
+            return args.Length == modeIndex + 3 &&
+                (!python || string.Equals(Path.GetFileName(args[0]), "Music-Sync.pyw", StringComparison.OrdinalIgnoreCase)) &&
+                args[modeIndex] == mode && args[modeIndex + 1] == "--config" &&
+                Path.IsPathFullyQualified(args[modeIndex + 2]) && Normalize(args[modeIndex + 2]) == Normalize(config);
         }
         finally { LocalFree(argv); }
     }
@@ -105,10 +114,10 @@ public sealed class WindowsIntegration(string configPath)
         dynamic folder = Folder(); dynamic? task = Task(folder);
         if (task is null) throw new InvalidOperationException("There is no schedule to adopt.");
         dynamic definition = task.Definition; dynamic actions = definition.Actions;
-        if (actions.Count != 1) throw new InvalidOperationException("Schedule does not have the expected legacy action.");
+        if (actions.Count != 1) throw new InvalidOperationException("Schedule does not have the expected Music-Sync action.");
         dynamic action = actions.Item(1);
-        if (!IsLegacyTarget((string)action.Path, (string)action.Arguments, "--worker"))
-            throw new InvalidOperationException("Schedule does not target the expected legacy Music-Sync worker.");
+        if (!IsLegacyTarget((string)action.Path, (string)action.Arguments, "--worker", Exe))
+            throw new InvalidOperationException("Schedule does not target a previous Music-Sync worker for this configuration.");
         string backup = BackupPath(".xml");
         File.WriteAllText(backup, (string)task.Xml);
         bool enabled = task.Enabled;
@@ -124,12 +133,12 @@ public sealed class WindowsIntegration(string configPath)
         {
             if (!File.Exists(StartupPath)) return false;
             dynamic shell = Com("WScript.Shell"); dynamic link = shell.CreateShortcut(StartupPath);
-            return IsLegacyTarget((string)link.TargetPath, (string)link.Arguments, "--tray");
+            return IsLegacyTarget((string)link.TargetPath, (string)link.Arguments, "--tray", Exe);
         }
     }
     public void AdoptStartup()
     {
-        if (!LegacyStartup) throw new InvalidOperationException("Startup shortcut does not target the expected legacy Music-Sync tray.");
+        if (!LegacyStartup) throw new InvalidOperationException("Startup shortcut does not target a previous Music-Sync tray for this configuration.");
         File.Copy(StartupPath, BackupPath(".lnk"), false);
         Shortcut(StartupPath, "--tray", "Start Music-Sync in the system tray.");
     }

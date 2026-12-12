@@ -32,6 +32,16 @@ public static class ConfigChecks
             Expect<InvalidDataException>(() => Paths.Source(expanded, "/music/Album/01.flac:extra"));
             Expect<InvalidDataException>(() => Paths.Source(expanded, "/music/Album/01.mp3"));
 
+            var media = Path.Combine(root, "Apple Music", "Media");
+            var import = Path.Combine(media, "Automatically Add to Apple Music");
+            Directory.CreateDirectory(media);
+            Expect<DirectoryNotFoundException>(() => Config.AppleMusicSettings.FindFolders("", root));
+            Check(!Directory.Exists(import), "folder discovery must not create an import destination");
+            Directory.CreateDirectory(import);
+            Check(Config.AppleMusicSettings.FindFolders("", root) == (media, import), "default Apple Music folders");
+            Check(Config.AppleMusicSettings.FindFolders(media, "") == (media, import), "custom Apple Music folder");
+            Expect<DirectoryNotFoundException>(() => Config.AppleMusicSettings.FindFolders(Path.Combine(root, "absent"), root));
+
             var stale = Config.Load(path);
             loaded.PlaylistName = "Changed externally";
             loaded.Save(path);

@@ -51,7 +51,7 @@ public sealed class Config
                 uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
                 throw new InvalidDataException("Enter a Navidrome HTTP(S) base URL without embedded credentials, query, or fragment.");
             if (uri.Scheme == "http" && !AllowHttp)
-                throw new InvalidDataException("HTTP requires explicit Navidrome.AllowHttp opt-in.");
+                throw new InvalidDataException("Use HTTPS or allow HTTP under Server → Connection options.");
             if (!AuthMode.Equals("TokenPassword", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Use TokenPassword authentication for Navidrome.");
             if (TimeoutSeconds <= 0)
@@ -74,6 +74,22 @@ public sealed class Config
         public string LaunchTarget { get; set; } = "";
         public string ProcessName { get; set; } = "AppleMusic";
         public int WaitSeconds { get; set; } = 240;
+
+        public static (string Media, string Import) FindFolders(string selected, string music)
+        {
+            if (string.IsNullOrWhiteSpace(selected) && string.IsNullOrWhiteSpace(music))
+                throw new DirectoryNotFoundException("Choose your Apple Music media folder first.");
+            string media = string.IsNullOrWhiteSpace(selected)
+                ? Path.Combine(music, "Apple Music", "Media")
+                : Environment.ExpandEnvironmentVariables(selected);
+            if (!Path.IsPathFullyQualified(media) || !Directory.Exists(media))
+                throw new DirectoryNotFoundException("Choose the media folder shown in Apple Music → Settings → Files.");
+            string import = Path.Combine(media, "Automatically Add to Apple Music");
+            MusicSync.Paths.Safe(import);
+            if (!Directory.Exists(import))
+                throw new DirectoryNotFoundException("Couldn’t find Automatically Add to Apple Music inside this media folder. Browse to the import folder manually.");
+            return (media, import);
+        }
     }
 
     public sealed class ToolSettings

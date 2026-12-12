@@ -6,6 +6,8 @@ namespace MusicSync;
 
 public partial class App : Application
 {
+    // The installer checks for any running window or worker before replacing the executable.
+    readonly Mutex installerGuard = new(false, @"Local\MusicSync.Desktop.Running");
     IDisposable? instance;
     public static string ConfigPath { get; private set; } = "";
     public static WindowsIntegration Integration { get; private set; } = null!;
@@ -79,6 +81,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         instance?.Dispose();
+        installerGuard.Dispose();
         base.OnExit(e);
     }
 }
