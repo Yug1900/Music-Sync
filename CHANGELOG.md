@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pages slide and fade into place as you navigate. The waveform and cover art animate occasionally while the window is active and idle. Windows animation and high contrast settings control these effects.
 - Starting a sync from the tray no longer repeats the previous run’s notification while the worker starts.
 - Mouse-wheel scrolling moves smoothly across desktop pages and respects Windows animation preferences.
 

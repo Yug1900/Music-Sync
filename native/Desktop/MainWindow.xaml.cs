@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
@@ -20,6 +21,7 @@ public partial class MainWindow : Window
     string upcoming = "Checking…";
     string currentPage = "";
     DateTime checkSchedule;
+    long nextRipple;
     bool localRun;
     bool quitting;
     public bool TrayAvailable => tray != null;
@@ -52,6 +54,7 @@ public partial class MainWindow : Window
             e.Cancel = true;
             if (TrayAvailable) Hide(); else Quit();
         };
+        Deactivated += (_, _) => IdleMotion(false);
         CreateTray();
         Go(Config == null || string.IsNullOrWhiteSpace(Config.PlaylistName) ? "Settings" : "Overview");
         timer.Tick += (_,_) => Tick();
@@ -155,8 +158,42 @@ public partial class MainWindow : Window
         }
     }
 
+    bool MotionAllowed => IsVisible && WindowState != WindowState.Minimized &&
+        SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+
+    void IdleMotion(bool idle)
+    {
+        // Use the existing status poll to space out short animations, with no continuous render loop.
+        long now = Environment.TickCount64;
+        if (idle ? now < nextRipple : nextRipple == 0) return;
+        nextRipple = idle ? now + 6000 : 0;
+        for (int i = 0; i < Waveform.Children.Count; i++)
+        {
+            var bar = Waveform.Children[i];
+            var scale = new ScaleTransform();
+            bar.RenderTransform = scale;
+            if (idle)
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(
+                    i == 2 ? .72 : 1.32, TimeSpan.FromMilliseconds(550))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(i * 135),
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+                    AutoReverse = true, FillBehavior = FillBehavior.Stop
+                });
+        }
+        if (Page.Content is Overview overview)
+            overview.Glint.BeginAnimation(TranslateTransform.XProperty, idle ? new DoubleAnimation(
+                104, TimeSpan.FromMilliseconds(1650))
+            {
+                BeginTime = TimeSpan.FromMilliseconds(620),
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+                FillBehavior = FillBehavior.Stop
+            } : null);
+    }
+
     void Refresh()
     {
+        IdleMotion(IsActive && MotionAllowed && !state.Running && !localRun);
         if (Page.Content is Overview overview) overview.Show(state, upcoming);
         if (tray == null) return;
         if (trayState != state.Tray())
@@ -243,9 +280,24 @@ public partial class MainWindow : Window
                 _ => HelpPage()
             };
             next.SetResourceReference(ForegroundProperty, "Text");
+            var links = Navigation().ToList();
+            if (MotionAllowed && currentPage != name)
+            {
+                int Index(string page) => links.FindIndex(b => (string)b.CommandParameter == page);
+                var slide = new TranslateTransform();
+                next.RenderTransform = slide;
+                slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(
+                    Index(name) > Index(currentPage) ? 14 : -14, 0, TimeSpan.FromMilliseconds(220))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                    FillBehavior = FillBehavior.Stop
+                });
+                next.BeginAnimation(OpacityProperty, new DoubleAnimation(.3, 1, TimeSpan.FromMilliseconds(150))
+                    { FillBehavior = FillBehavior.Stop });
+            }
             Page.Content = next;
             currentPage = name;
-            foreach (var nav in Navigation()) nav.FontWeight = (string)nav.CommandParameter == name ? FontWeights.SemiBold : FontWeights.Normal;
+            foreach (var nav in links) nav.FontWeight = (string)nav.CommandParameter == name ? FontWeights.SemiBold : FontWeights.Normal;
             Refresh();
             return true;
         }

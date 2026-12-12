@@ -13,6 +13,16 @@
         <Path Data="M0,80 Q30,64 56,77 Q80,89 104,69 V104 H0 Z" Fill="#429076"/>
         <Path Data="M0,88 Q27,76 56,86 Q81,98 104,78 V104 H0 Z" Fill="#214746"/>
         <Image x:Name="Cover" Width="104" Height="104" Stretch="UniformToFill"/>
+        <Rectangle Width="104" Height="104" IsHitTestVisible="False">
+          <Rectangle.RenderTransform><TranslateTransform x:Name="Glint" X="-104"/></Rectangle.RenderTransform>
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0,0.35" EndPoint="1,0.65">
+              <GradientStop Color="#00FFFFFF" Offset="0.15"/>
+              <GradientStop Color="#28FFFFFF" Offset="0.5"/>
+              <GradientStop Color="#00FFFFFF" Offset="0.85"/>
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
       </Canvas>
     </Viewbox>
     <StackPanel Grid.Column="1" Margin="22,0,12,0" VerticalAlignment="Center">
