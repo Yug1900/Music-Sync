@@ -41,7 +41,7 @@ The worker runs under the signed-in user. Schedules use Windows Task Scheduler, 
 
 A different Git checkout still shares the user’s data. Before switching a live profile, pause its old task, close the old tray app, wait for outstanding work, and back up the protected JSON, state and recovery files. Compare previews against the old version. Use the explicit switch buttons in **Schedule** to adopt an existing task or sign-in shortcut from the Python app or another copy of Music-Sync.exe. The app backs up their definitions under that configuration’s desktop status folder. Resume the task only after checking the target executable and first run. For rollback, close the new app and restore the old launch targets. Keep the latest journal with all handoff evidence.
 
-The old implementation remains in the repository as a compatibility reference. Local Windows tests cover generated media, loopback Navidrome and a simulated managed-folder consumer. A real import, locked-session operation and switching a live schedule still need verification on the destination machine.
+The Python desktop app and PowerShell CLI are discontinued. Their source remains available for reference. Local Windows tests cover generated media, loopback Navidrome and a simulated managed-folder consumer. A real import, locked-session operation and switching a live schedule still need verification on the destination machine.
 
 ## Build and test
 

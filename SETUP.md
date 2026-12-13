@@ -1,4 +1,6 @@
-# Prepare your configuration
+# Legacy PowerShell setup
+
+> **Discontinued.** For the supported Windows app, follow the [setup guide](native/README.md#set-up-the-app). The instructions below are historical.
 
 Run `./Music-Sync.ps1` in PowerShell 7 and choose **S — Start**. The wizard explains each missing setting before asking for it. You can leave the terminal open while following these steps in Navidrome, File Explorer and Apple Music. Existing values are reused; you do not repeat completed steps.
 
