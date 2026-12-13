@@ -25,18 +25,10 @@ Install version 1.2.0 or newer once to enable automatic updates. The installed a
 
 Scheduled runs and **Sync now** watch for managed copies and verify the batch as soon as all submitted songs match. Music-Sync closes Apple Music only if it launched the app and the sync succeeded. If any songs still need attention, Apple Music stays open.
 
-## Moving from Python or PowerShell
-
-**The Python desktop app and PowerShell CLI are discontinued as of December 13, 2026.** Only the native Windows app receives updates and support. The old scripts remain in place for existing installations. See the [archived instructions](https://github.com/Yug1900/Music-Sync/blob/v1.3.0/README.md#legacy-requirements) for reference.
-
-1. Pause the old schedule, let any active sync finish, and quit the tray app. Back up your configuration, journal and recovery files.
-2. Open the Windows app with your existing JSON configuration. If you used a PowerShell settings script, enter those settings manually. [Setup guide](native/README.md#set-up-the-app).
-3. Run **Preview** and check the results. Use **Schedule** to [switch existing Python tasks and sign-in shortcuts](native/README.md#scheduling-and-upgrades). Verify the new target before resuming the schedule.
-
 See the [Windows build and test guide](native/README.md#build-and-test) for development instructions.
 
 <details>
-<summary>Archived Python and PowerShell instructions (unsupported)</summary>
+<summary>Archived instructions for the discontinued Python and PowerShell apps</summary>
 
 ## Legacy requirements
 

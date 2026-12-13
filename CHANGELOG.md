@@ -2,7 +2,7 @@
 
 ## Project support (2026-12-13)
 
-The Python desktop app and PowerShell CLI are discontinued. [Move to the supported Windows app](README.md#moving-from-python-or-powershell) to continue receiving updates.
+The Python desktop app and PowerShell CLI are discontinued. [Move to the supported Windows app](README.md#windows-desktop) to continue receiving updates.
 
 ## 1.3.0 (2026-12-13)
 
