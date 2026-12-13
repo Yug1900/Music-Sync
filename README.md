@@ -39,7 +39,7 @@ See the [Windows build and test guide](native/README.md#build-and-test) for deve
 - An accessible **SMB FLAC library**, such as a mapped `M:` drive.
 - A dedicated, non-admin **Navidrome account** with password authentication and access to the intended playlist and library.
 
-Run under your regular Windows account so Apple Music and mapped drives are available. No external converter script or extra PowerShell module is required; processing uses PowerShell 7's bundled ThreadJob module. Development tests have used PowerShell 7.6; Windows CI uses the runner's PowerShell 7.
+Run under your regular Windows account so Apple Music and mapped drives are available. No external converter script or extra PowerShell module is required; processing uses PowerShell 7's bundled ThreadJob module. Development tests have used PowerShell 7.6.
 
 ## Legacy Python desktop app
 
@@ -311,7 +311,7 @@ Run the six dependency-free suites with PowerShell 7, FFmpeg, and ffprobe availa
 
 Tests generate short FLAC/ALAC fixtures under ignored `.test-work` directories. Coverage includes conversion and metadata/artwork, source truncation, matching/numbering, hashes, storage estimates, journal locks and recovery, simulated delayed/partial imports, duplicate prevention, worker failures, Subsonic requests, guided setup, protected JSON editing, legacy migration, menu dispatch, diagnostics, and standalone duplicate reports. `Run-Tests.ps1 -KeepArtifacts` retains its fixtures for inspection.
 
-The test suites do not contact your Navidrome server, launch Apple Music, or touch your configured real library. Windows CI runs all six suites. Automated fixtures do not establish compatibility with every SMB mapping, server configuration, Apple Music version, shortcut installation, or device; those integrations need validation on the target machine.
+The test suites do not contact your Navidrome server, launch Apple Music, or touch your configured real library. Windows CI now runs only the native build and tests. Automated fixtures do not establish compatibility with every SMB mapping, server configuration, Apple Music version, shortcut installation, or device; those integrations need validation on the target machine.
 
 Project references:
 

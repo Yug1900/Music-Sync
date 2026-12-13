@@ -42,6 +42,32 @@ public static class AudioChecks
                 Check((result.Tags.GetValueOrDefault(key) ?? Mp4MetadataV2.ReadFreeform(output, key)) == original.Tags[key],
                     $"Preserved audio tag {key}");
 
+            Task<string> AudioHash() => Audio.RunAsync(c.Tools.FFmpeg,
+                ["-v", "error", "-i", output, "-map", "0:a:0", "-f", "hash", "-hash", "sha256", "-"],
+                "Cannot hash decoded audio", default);
+            var audioBefore = await AudioHash();
+            var coverBefore = Mp4MetadataV2.ReadCover(output);
+            var tags = new Dictionary<string, string> { ["extra_fixture"] = "additional value" };
+            Mp4MetadataV2.Append(output, tags);
+            Check(Mp4MetadataV2.ReadFreeform(output, "extra_fixture") == "additional value", "Appended custom tag");
+            Check(coverBefore.SequenceEqual(Mp4MetadataV2.ReadCover(output)), "Metadata preserves artwork bytes");
+            Check(audioBefore == await AudioHash(), "Metadata preserves decoded audio");
+
+            var fastStart = Path.Combine(root, "front-moov.m4a");
+            await Audio.RunAsync(c.Tools.FFmpeg,
+                ["-v", "error", "-i", output, "-c", "copy", "-movflags", "+faststart", fastStart],
+                "Cannot create fast-start fixture", default);
+            var before = File.ReadAllBytes(fastStart);
+            try
+            {
+                Mp4MetadataV2.Append(fastStart, tags);
+                throw new InvalidOperationException("Accepted a non-trailing moov atom.");
+            }
+            catch (InvalidDataException ex) when (ex.Message.Contains("trailing", StringComparison.Ordinal))
+            {
+                Check(before.SequenceEqual(File.ReadAllBytes(fastStart)), "Rejected layout remains unchanged");
+            }
+
             var shortSource = Path.Combine(c.Source.Root, "overstated-duration.flac");
             var bytes = File.ReadAllBytes(source);
             // STREAMINFO's 36-bit sample count claims 240,000 samples at 48 kHz.
@@ -88,7 +114,7 @@ public static class AudioChecks
             var album = Path.Combine(c.AppleMusic.MediaFolder, "New album");
             Directory.CreateDirectory(album);
             var imported = Path.Combine(album, "new.m4a");
-            File.Move(output, imported);
+            File.Copy(output, imported);
             using (File.Open(imported, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
             {
                 try
@@ -99,6 +125,10 @@ public static class AudioChecks
                 catch (InvalidDataException ex) when (ex.InnerException is IOException) { }
             }
             var verified = await Audio.VerifyAsync(c, parallel, tracker, default);
+            Check(verified.Count == 2 && verified.Contains(parallel[0]) && verified.Any(item => item.Path == imported),
+                "Incremental verification retains the baseline and adds new files");
+            File.Delete(output);
+            verified = await Audio.VerifyAsync(c, parallel, tracker, default);
             Check(verified.Count == 1 && verified[0].Path == imported,
                 "Incremental verification detects changes while ignoring unchanged paths");
         }

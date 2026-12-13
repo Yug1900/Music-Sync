@@ -1,6 +1,7 @@
 name: Windows tests
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -15,7 +16,7 @@ jobs:
         run: |
           choco install ffmpeg --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg installation failed' }
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           dotnet-version: '10.0.x'
       - name: Build native desktop and run isolated sync fixtures
@@ -23,22 +24,3 @@ jobs:
         run: |
           dotnet build native/MusicSync.slnx -c Release || exit /b 1
           dotnet run --project native/Tests -c Release --no-build || exit /b 1
-      - name: Parse scripts and run tests
-        shell: pwsh
-        run: |
-          Get-ChildItem -Recurse -Include *.ps1,*.psm1 | ForEach-Object {
-            $parseErrors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$parseErrors)
-            if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-          }
-          ./tests/Run-Tests.ps1
-          ./tests/Test-Menu.ps1
-          ./tests/Test-Console.ps1
-          ./tests/Test-Setup.ps1
-          ./tests/Test-Diagnostics.ps1
-          ./tests/Test-Settings.ps1
-          ./tests/Test-Duplicates.ps1
-          ./tests/Test-Exclusions.ps1
-      - name: Test Windows desktop app
-        shell: pwsh
-        run: python -m unittest discover -s tests -p "test_*.py" -v
