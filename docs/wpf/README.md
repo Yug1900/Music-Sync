@@ -1,28 +1,46 @@
-# Music-Sync for Windows
+# Windows desktop design
 
-Proposed C# and WPF rewrite, based on `codex/python-desktop` at `5046d0f`. Develop on `codex/wpf-desktop`. The previews below are static designs with sample data. The first runnable milestone will be a **read-only preview of a sync**.
+[Current Windows guide](../../native/README.md) · [Review](#review) · [Schedule](#schedule) · [Engineering notes](#engineering-notes)
 
-Keep one job simple. Prepare one exact Navidrome playlist from the SMB originals, verify local Apple Music copies, then let the user finish in Apple Devices. Never delete music because a playlist changed, replace a verified recording because the source changed, edit Apple's database, or claim the iPod has synced.
+These static designs use sample data from the original WPF proposal. The installed app may look different.
 
-## What using it should feel like
+## Overview
 
-![Overview while scanning](overview.png)
+![Playlist scan with elapsed time, progress and recent syncs](overview.png)
 
-Open directly on the playlist. When idle, show **Sync now**, **Preview**, last result and next run. During a run, the same area shows the current stage, count and elapsed time. Show the song and embedded artwork when available, with an illustrated fallback. Use a time estimate only for stages with enough measured progress. Keep scan totals separate from playlist totals. Show a countdown and **Verify now** during the batch wait.
+- Show the current stage, elapsed time and next run in one place.
+- Separate the library scan count from the playlist total.
+- Offer **Verify now** during the import countdown.
 
-- **First run** offers existing settings or a resumable setup. Test Navidrome, select the exact playlist, verify a real source path, locate FFmpeg and ffprobe, check both Apple folders and explain the copy setting. Show a preview before first import. A valid configuration bypasses setup on subsequent launches.
-- **Review** groups uncertain matches, pending handoffs, failures and exclusions. Show competing files with paths, tags, numbering and duration. Highlight differences in text as well as color. Recheck a chosen match before saving. Skipping leaves the track pending while other eligible songs continue. Offer exclusion only for failed tracks without outstanding submissions, with individual and bulk restore.
-- **Schedule** shows the next local run from Windows, interval in whole hours (1–744), start time, pause/resume and a separate sign-in toggle. Show paused, unavailable and unscheduled distinctly. Closing hides to the tray if available. Reopening raises the same window. Quit leaves an independent sync and scheduled task intact. Show progress or next run on hover, plus completion and attention notifications.
-- **History** reads redacted run reports, with verified, failed, review, pending and excluded counts. Open a run for per-track issues, retained files, safe next actions and diagnostics. Keep the standalone report-only duplicate scan here, usable offline without Navidrome, FFmpeg or a sync journal. Never offer automatic duplicate deletion.
-- **Settings and Help** cover every [configuration field](../../Music-Sync.Config.example.json), including advanced matching, paths, worker limits, storage and retention. Include configuration switching, shortcut creation, verbose diagnostics, tool discovery, connection checks and copy-setting guidance. Mask secrets, support keep/clear, detect external edits and handle unsaved changes. Provide graphical equivalents of preview, save matches only, guided sync and hands-off sync. No terminal prompts.
+## Review
 
-[Compare uncertain matches](review.png) · [Edit the schedule in light mode](schedule.png)
+![Open Water and Open Water Deluxe compared side by side](review.png)
 
-Use one set of WPF resources for typography, focus, controls and spacing. Follow Windows light/dark preference with an override, charcoal surfaces and a green accent. Keep native window controls, keyboard navigation and screen reader labels. Collapse the navigation at narrow widths, stack comparison columns when necessary, and virtualize large lists. Check both themes, high contrast, reduced motion, 100–200% scaling, long Unicode names and empty/error states. Never make a generic Retry button resubmit an uncertain handoff.
+The title matches, but the album differs. Show the difference in text and color. Let the user confirm the recording or skip it while other songs continue.
 
-## Apple Music behavior to preserve
+## Schedule
 
-Use [the working engine](../../src/MusicSync.psm1) and [its fixtures](../../tests/Run-Tests.ps1) as the reference. Compare decisions per track, journal evidence and files retained or removed. A matching summary count alone is insufficient.
+![Light theme showing a 12-hour schedule and the next run at 9 PM](schedule.png)
+
+Show the next local run, interval and start time. Keep **Pause schedule** separate from **Start in the tray at sign-in**.
+
+## Engineering notes
+
+<details>
+<summary>Screen and accessibility checklist</summary>
+
+- **Setup** checks credentials, playlist, source paths, both Apple folders, copy settings and audio tools before the first import.
+- **Review** separates uncertain matches, pending imports, failures and exclusions. Recheck chosen matches before saving. Never retry an uncertain submission automatically.
+- **History** shows per-track results, retained files and diagnostics. Duplicate checks are offline and report-only.
+- **Settings** covers [configuration fields](../../Music-Sync.Config.example.json), masked credentials, external edits and unsaved changes.
+- **Layout** stacks comparisons on small screens and virtualizes long lists. Test keyboard focus, screen readers, both themes, high contrast, reduced motion, 100–200% scaling and long Unicode names.
+
+</details>
+
+<details>
+<summary>Apple Music behavior to preserve</summary>
+
+Compare the [original engine](../../src/MusicSync.psm1) and [fixtures](../../tests/Run-Tests.ps1) by track, journal entry and retained file.
 
 | Step | Required behavior |
 | --- | --- |
@@ -35,20 +53,21 @@ Use [the working engine](../../src/MusicSync.psm1) and [its fixtures](../../test
 | Recover | A delayed or uncertain handoff is never automatically repeated. For intact unconsumed submissions, offer named manual copies, **Open folder**, **Check again** and **Leave pending**. Require explicit `RESTORE` for eligible missing unresolved submissions with retained validated output. A previously confirmed destination missing from a complete scan follows the existing separate restoration rules. Preserve interrupted legacy renames and exclusions. |
 | Clean up | Persist confirmation before deleting owned workspace files. Remove a watched-folder leftover only with proven copy behavior, safe path and matching hash. Preserve unresolved or changed evidence indefinitely. Never remove managed songs or source files. |
 
-## Small implementation, staged delivery
+</details>
 
-Use a .NET 10 Windows solution with a WPF executable, a UI-independent sync library and tests. The same executable handles normal launch, `--tray` and `--worker --config`. Use ordinary WPF bindings, asynchronous I/O and bounded workers. Reuse [Mp4Metadata.cs](../../src/Mp4Metadata.cs) and [MediaChangeTracker.cs](../../src/MediaChangeTracker.cs) directly. Keep FFmpeg and ffprobe as external tools with hidden consoles. Ship a self-contained Windows build without PowerShell or Python. No resident service, new database or web frontend.
+<details>
+<summary>Original WPF migration plan</summary>
 
-1. **Prove read-only parity.** Install the .NET 10 SDK for development. Capture synthetic expected results from the current suites. Build the themed shell, setup and preview using protected JSON, salted Subsonic POST requests, HTTPS by default, redirect rejection, path containment and parallel probing. Compare the same fixture snapshots, candidates, reasons and counts in both engines. Preview must leave state, audio and import folders unchanged.
-2. **Prove recovery and conversion.** Port schema-v1 journal loading, server binding, exclusive state lock, atomic saves with backup and retry, reports, exclusions, review and ALAC preparation. Round-trip legacy fixtures including pending submissions. A corrupt primary or missing primary with backup must stop safely. Test interruptions, invalid metadata, partial output, low space and inaccessible shares in disposable folders.
-3. **Prove import behavior.** Use a simulated Apple folder consumer first. Cover failed launch, name collision, pre/post-move crash, late pickup, partial batch, changed tags, duplicate hashes, watcher overflow, manual recovery and cleanup. Restart and repeat every uncertain case. Require zero duplicate submissions and the same retained evidence as the baseline. Only then try a small explicitly approved real batch, followed by a second run with zero new submissions.
-4. **Finish Windows integration.** Use Task Scheduler COM directly, a native notification-area icon and per-user shortcuts. Keep [schedule identity](../../desktop/schedule.py), [startup opt-in](../../desktop/startup.py), [worker and window locks](../../desktop/runtime.py), status files and stale-run recovery compatible. Use typed progress in process and atomic status updates across processes. Interactive decisions stay in the GUI. Background runs return **Needs attention** for user decisions. Test overlap, tray relaunch, actual timed execution while signed in, pause/resume, missed runs, unavailable SMB and locked sessions.
-5. **Validate and switch over.** Run Windows CI, visual checks and a clean-machine test without Python or PowerShell dependencies. Compare a real read-only preview before adopting live data. Measure startup, idle memory and scan time against the current version. Update installation and recovery instructions. Remove old runtime dependencies from the release only after parity passes.
+The proposal used `codex/python-desktop` at `5046d0f` as its baseline. See the current [build instructions](../../native/README.md#build-and-test).
 
-## Switching safely
+| Milestone | Acceptance check |
+| --- | --- |
+| Preview | Compare both engines on identical snapshots. Leave audio, import folders and state unchanged. |
+| Recovery | Round-trip old journals. Test locks, corrupt state, bad metadata, low space and interrupted conversions. |
+| Import | Simulate crashes, collisions, delayed pickup and watcher overflow. Repeated runs must avoid duplicate submissions. |
+| Windows | Test tray relaunch, task overlap, pause, missed runs, inaccessible shares and locked sessions. |
+| Release | Test on a clean machine without Python or PowerShell. Compare a real preview before switching. |
 
-A separate Git checkout still shares Windows user data. Use isolated configuration, state, media, reports and task names for development. Keep the live schedule and shortcuts untouched until the user chooses to switch. Preserve ACL checks and redaction. Legacy script configuration must never execute. Support the existing literal-only subset or guide the user through manual entry if unsupported.
+Keep test data and task names isolated. Follow the [migration checklist](../../native/README.md#switch-installations) and verify only one schedule is active. Roll back launch targets while retaining the latest compatible journal.
 
-At cutover, close the old UI, wait for workers, pause the old task and back up protected settings, journal, task definition and shortcuts. Validate the new executable at a stable path, retarget the existing task and shortcuts in place, and retain the previous enabled/paused choices. Verify there is only one scheduler. On rollback, restore the prior launch targets with the **latest compatible journal**. Never restore stale pre-import state over new handoffs.
-
-Keep routine fixture work, form coverage and documentation on lower-cost agents. Keep matching, journal transitions, deletion rules, final design review and real-library validation under one owner.
+</details>
