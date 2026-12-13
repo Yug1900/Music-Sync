@@ -11,7 +11,7 @@ Navidrome playlist → original FLACs over SMB → temporary conversion workspac
 
 The project grew out of a Tidal → SoulSync → Navidrome setup for an iPod touch. Tidal and SoulSync remain upstream: Music-Sync reads Navidrome, without managing those services.
 
-**Preparation is append-only.** Run it on demand or set a schedule in the desktop app. Playlist removals do not delete music, source changes do not replace confirmed tracks, and the script does not press Sync, check iPod capacity, or change Apple Devices selections. Apple Music still needs its local managed library; the disposable workspace avoids keeping an additional permanent conversion mirror.
+**Preparation is append-only.** Run it on demand or set a schedule in the desktop app. Playlist removals do not delete music, source changes do not replace confirmed tracks, and Music-Sync does not press Sync, check iPod capacity, or change Apple Devices selections. Apple Music still needs its local managed library; the disposable workspace avoids keeping an additional permanent conversion mirror.
 
 This project was developed with AI assistance. Read the [AI disclaimer](#ai-disclaimer) before using it with your library.
 
@@ -25,7 +25,18 @@ Install version 1.2.0 or newer once to enable automatic updates. The installed a
 
 Scheduled runs and **Sync now** watch for managed copies and verify the batch as soon as all submitted songs match. Music-Sync closes Apple Music only if it launched the app and the sync succeeded. If any songs still need attention, Apple Music stays open.
 
-The existing Python and PowerShell versions remain available as a fallback. Quit the older tray app before opening the same configuration here. Use **Preview** to compare results before starting a real sync. A separate checkout still shares your Windows configuration and journal.
+## Moving from Python or PowerShell
+
+**The Python desktop app and PowerShell CLI are discontinued as of December 13, 2026.** Only the native Windows app receives updates and support. The old scripts remain in place for existing installations. See the [archived instructions](https://github.com/Yug1900/Music-Sync/blob/v1.3.0/README.md#legacy-requirements) for reference.
+
+1. Pause the old schedule, let any active sync finish, and quit the tray app. Back up your configuration, journal and recovery files.
+2. Open the Windows app with your existing JSON configuration. If you used a PowerShell settings script, enter those settings manually. [Setup guide](native/README.md#set-up-the-app).
+3. Run **Preview** and check the results. Use **Schedule** to [switch existing Python tasks and sign-in shortcuts](native/README.md#scheduling-and-upgrades). Verify the new target before resuming the schedule.
+
+See the [Windows build and test guide](native/README.md#build-and-test) for development instructions.
+
+<details>
+<summary>Archived Python and PowerShell instructions (unsupported)</summary>
 
 ## Legacy requirements
 
@@ -316,6 +327,8 @@ Project references:
 - [Music-Sync.Config.example.json](Music-Sync.Config.example.json) — settings, examples, and defaults.
 - [Original specification](navidrome-apple-music-ipod-sync-spec.md) — preserved requirements history; its pre-implementation status and older configuration wording are historical. This README and current code describe the implemented behavior.
 - [Navidrome Subsonic API documentation](https://www.navidrome.org/docs/developers/subsonic-api/), [Subsonic authentication](https://www.subsonic.org/pages/api.jsp), and [FFmpeg resampling documentation](https://ffmpeg.org/ffmpeg-filters.html#aresample-1).
+
+</details>
 
 ## AI disclaimer
 
