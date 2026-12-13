@@ -1,31 +1,53 @@
-# Music-Sync
+<h1 align="center">Music-Sync</h1>
 
-Prepare music from one Navidrome playlist for Apple Music on Windows, then sync your iPod manually in Apple Devices.
+<p align="center">
+  Bring your Navidrome playlist into Apple Music on Windows.<br>
+  Finish the transfer to your iPod in Apple Devices.
+</p>
 
-Music-Sync finds tracks that are not already confirmed in your local Apple Music library, copies their original FLACs from an SMB share, converts them to **16-bit / 44.1 kHz ALAC**, and submits them to Apple Music. It verifies managed-media copies before recording success or removing temporary files.
+<p align="center">
+  <strong><a href="https://github.com/Yug1900/Music-Sync/releases/latest/download/Music-Sync-Setup.exe">Download for Windows x64 ↓</a></strong>
+  &nbsp; · &nbsp; <a href="#windows-desktop">Quick start</a>
+  &nbsp; · &nbsp; <a href="native/README.md">Windows guide</a>
+  &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-```text
-Navidrome playlist → original FLACs over SMB → temporary conversion workspace
-                  → Apple Music managed library → manual Apple Devices sync → iPod
-```
+![Music-Sync scanning the local Apple Music library for songs from the iPod favorites playlist, with recent sync results below](docs/wpf/overview.png)
 
-The project grew out of a Tidal → SoulSync → Navidrome setup for an iPod touch. Tidal and SoulSync remain upstream: Music-Sync reads Navidrome, without managing those services.
+Music-Sync compares one Navidrome playlist with your local Apple Music library. For missing songs, it copies the original FLACs from your SMB share and converts them to **16-bit / 44.1 kHz ALAC** in a temporary workspace. It verifies each copy in Apple Music’s Media folder before marking the song complete and cleaning up temporary files.
 
-**Preparation is append-only.** Run it on demand or set a schedule in the desktop app. Playlist removals do not delete music, source changes do not replace confirmed tracks, and Music-Sync does not press Sync, check iPod capacity, or change Apple Devices selections. Apple Music still needs its local managed library; the disposable workspace avoids keeping an additional permanent conversion mirror.
-
-This project was developed with AI assistance. Read the [AI disclaimer](#ai-disclaimer) before using it with your library.
+**Imports are append-only.** Removing a song from the playlist leaves it in Apple Music. Changing the source FLAC leaves the confirmed copy untouched.
 
 ## Windows desktop
 
-[Download the Windows x64 installer](https://github.com/Yug1900/Music-Sync/releases/latest/download/Music-Sync-Setup.exe) · [Changelog](CHANGELOG.md)
+Run **Music-Sync-Setup.exe**, then open **Music-Sync** from Start. The installer includes .NET, FFmpeg and ffprobe. You don’t need Python or PowerShell.
 
-Run **Music-Sync-Setup.exe** to install it for your account, then open **Music-Sync** from Start. The installer includes .NET, FFmpeg and ffprobe. The native build runs without Python or PowerShell. For portable use, keep the `ffmpeg` folder beside the executable. [Native build, setup and migration guide](native/README.md).
+> [!IMPORTANT]
+> Back up your music and sync state, then start with a small playlist. Read the [AI disclaimer](#ai-disclaimer) before your first import.
 
-Install version 1.2.0 or newer once to enable automatic updates. The installed app checks for signed releases on startup and daily while running, then updates when idle in the tray. Use **Help → Updates** to check now or turn automatic updates off.
+1. **Choose a playlist.** In **Settings → Server**, enter your Navidrome URL and a dedicated, non-admin account. Select **Load playlists** and choose your playlist.
+2. **Connect the folders.** In Apple Music, enable **Copy files to Media folder when adding to library**. In Music-Sync’s **Folders** settings, select your shared FLAC folder and use **Find folders** to locate Apple Music’s Media and automatic import folders. Check and save your settings.
+3. **Preview the changes.** Select **Preview** to see what’s missing without changing your music. Open **Review** to compare uncertain matches. Skip any recording you’re unsure about.
+4. **Import the songs.** Select **Sync now** and type `IMPORT` when prompted to approve the first import. If songs remain pending, try **Review → Check matches again** before importing anything manually.
+5. **Sync your iPod manually.** Open **Apple Devices**, check your music selection and available space, then press **Sync**.
 
-Scheduled runs and **Sync now** watch for managed copies and verify the batch as soon as all submitted songs match. Music-Sync closes Apple Music only if it launched the app and the sync succeeded. If any songs still need attention, Apple Music stays open.
+## Review and schedule
 
-See the [Windows build and test guide](native/README.md#build-and-test) for development instructions.
+| Review matches | Schedule imports |
+| --- | --- |
+| ![Review highlighting a deluxe edition with a different album name](docs/wpf/review.png) | ![Schedule set to run every 12 hours starting at 9 AM](docs/wpf/schedule.png) |
+| Compare album editions, track numbers and durations before confirming a match. | Pick a start time and interval. Scheduled imports run while you’re signed in, even if you quit the app. |
+
+Both scheduled runs and **Sync now** finish verification as soon as every submitted song has a unique match. Music-Sync closes Apple Music only if it opened the app and the run succeeded. If anything needs attention, Apple Music stays open.
+
+## Guides and support
+
+- [Setup and import recovery](native/README.md#set-up-the-app) covers path mapping, pending songs and manual imports.
+- [Scheduling and migration](native/README.md#scheduling-and-upgrades) explains how to switch from an older installation.
+- [Automatic updates](native/README.md#automatic-updates) are available in installed versions 1.2.0 and later. The app checks for signed releases at startup and daily, then updates when idle in the tray. Manage checks under **Help → Updates**.
+- [Build and test](native/README.md#build-and-test) covers development and packaging. For portable use, keep the `ffmpeg` folder beside the executable.
+
+Music-Sync began with a Tidal → SoulSync → Navidrome setup for an iPod touch. It reads from Navidrome and leaves Tidal and SoulSync to manage the upstream library.
 
 <details>
 <summary>Archived instructions for the discontinued Python and PowerShell apps</summary>
