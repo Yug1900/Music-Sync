@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 (2026-12-13)
+
+### Faster Apple Music imports
+
+- Scheduled syncs and **Sync now** check for managed copies as they arrive. Verification finishes as soon as all submitted songs match. You can see how many songs have matched while Apple Music works.
+- The existing wait setting is now a maximum, with a default of four minutes. **Verify now** still runs a final check immediately.
+- After a successful sync, Music-Sync asks Apple Music to close only if it launched the app. Apple Music stays open if it was already running or if any tracks need attention.
+
 ## 1.2.1 (2026-12-12)
 
 ### Smoother navigation and sync notifications

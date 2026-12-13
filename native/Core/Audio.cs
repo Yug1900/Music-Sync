@@ -174,7 +174,11 @@ public static class Audio
                     foreach (var child in Directory.EnumerateFileSystemEntries(path)) changed.Enqueue(child);
                 }
                 else if (Extensions.Contains(Path.GetExtension(path)))
+                {
+                    // A partially written file can already have readable tags and duration.
+                    using var completed = File.OpenRead(path);
                     items[path] = await ProbeAsync(c, path, ct).ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

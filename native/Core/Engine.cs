@@ -84,6 +84,41 @@ public sealed class RunReport
 public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
 {
     public const string Waiting = "Waiting for Apple Music";
+
+    async Task<List<Media>> WaitForImportsAsync(List<Song> submitted, List<Media> index, MediaChangeTracker tracker,
+        Matching match, Func<bool>? verifyNow, CancellationToken ct)
+    {
+        long deadline = Environment.TickCount64 + c.AppleMusic.WaitSeconds * 1000L;
+        int checkedVersion = 0, matched = 0;
+        progress?.Report(new(Waiting, matched, submitted.Count, "imports matched"));
+        while (!tracker.Overflowed && Environment.TickCount64 < deadline && verifyNow?.Invoke() != true)
+        {
+            int version = tracker.Version;
+            await Task.Delay(500, ct);
+            if (version == checkedVersion || version != tracker.Version) continue;
+            try
+            {
+                var after = await Audio.VerifyAsync(c, index, tracker, ct);
+                int count = match.CountMatches(submitted, after);
+                if (version != tracker.Version || tracker.Overflowed) continue;
+                if (count == submitted.Count) return after;
+                checkedVersion = version;
+                if (count != matched)
+                {
+                    matched = count;
+                    progress?.Report(new(Waiting, matched, submitted.Count, "imports matched"));
+                }
+            }
+            catch (InvalidDataException ex) when (ex.InnerException is IOException or InvalidDataException)
+            {
+                // Retry incomplete audio when it changes. A writer can release a lock without another event.
+                if (ex.InnerException is InvalidDataException) checkedVersion = version;
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33) { } // Hash read raced a writer.
+        }
+        return await Audio.VerifyAsync(c, index, tracker, ct);
+    }
+
     public async Task<RunReport> RunAsync(Mode mode, Func<Summary,int,bool>? approve = null, Func<bool>? verifyNow = null,
         CancellationToken ct = default, bool verbose = false)
     {
@@ -161,7 +196,7 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
             var ready = selected.Where(r => r.Stage == "TranscodeComplete").ToList();
             if (ready.Count == 0) return report;
             progress?.Report(new("Starting Apple Music"));
-            await Imports.StartAsync(c, ct);
+            using var launched = await Imports.StartAsync(c, ct);
             foreach (var r in ready)
             {
                 ct.ThrowIfCancellationRequested();
@@ -169,19 +204,16 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
                 progress?.Report(new("Submitting to Apple Music", report.Counts.Submitted, ready.Count, "tracks submitted", r.Label));
             }
             if (report.Counts.Submitted == 0) return report;
-            for (int left = c.AppleMusic.WaitSeconds; left > 0; left--)
-            {
-                progress?.Report(new(Waiting, Detail: $"{left/60}:{left%60:00} until verification"));
-                if (verifyNow?.Invoke() == true) break;
-                await Task.Delay(1000, ct);
-            }
+            var submitted = ready.Where(r => r.Stage == "Submitted").ToList();
+            var after = await WaitForImportsAsync(submitted, index, tracker!, match, verifyNow, ct);
             progress?.Report(new("Verifying imports", 0, report.Counts.Submitted, "imports verified"));
-            var after = await Audio.VerifyAsync(c, index, tracker!, ct);
             int verified = match.Reconcile(journal, snapshot, after);
             report.Counts.ImportsConfirmed += verified;
             journal.Save(c);
-            progress?.Report(new("Verifying imports", ready.Count(s => s.Stage == "Confirmed"), report.Counts.Submitted, "imports verified"));
+            progress?.Report(new("Verifying imports", submitted.Count(s => s.Stage == "Confirmed"), report.Counts.Submitted, "imports verified"));
             Imports.Cleanup(c, journal, report.Counts.Warnings);
+            if (launched != null && !ct.IsCancellationRequested && Summary.Calculate(journal, mode, report.Fatal).Status == "Success")
+                Imports.Close(launched, report.Counts.Warnings);
         }
         catch (Exception ex)
         {

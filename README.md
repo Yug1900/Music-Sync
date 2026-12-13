@@ -23,6 +23,8 @@ Run **Music-Sync-Setup.exe** to install it for your account, then open **Music-S
 
 Install version 1.2.0 or newer once to enable automatic updates. The installed app checks for signed releases on startup and daily while running, then updates when idle in the tray. Use **Help → Updates** to check now or turn automatic updates off.
 
+Scheduled runs and **Sync now** watch for managed copies and verify the batch as soon as all submitted songs match. Music-Sync closes Apple Music only if it launched the app and the sync succeeded. If any songs still need attention, Apple Music stays open.
+
 The existing Python and PowerShell versions remain available as a fallback. Quit the older tray app before opening the same configuration here. Use **Preview** to compare results before starting a real sync. A separate checkout still shares your Windows configuration and journal.
 
 ## Legacy requirements
@@ -121,7 +123,7 @@ Source, managed media, workspace, reports, and the state directory must be separ
 | Setting | Default |
 | --- | --- |
 | Output | ALAC in `.m4a`, 16-bit / 44.1 kHz |
-| Import wait | 240 seconds once per batch; configurable from 180–300 |
+| Import wait | Up to 240 seconds per batch on Windows desktop, fixed in legacy PowerShell. Configurable from 180–300 seconds |
 | Duration matching tolerance | 2 seconds |
 | Copy / transcode workers | 1 / 2; transcode workers support 1–8 |
 | Media scan workers | 4; adjustable from 1–8 in Edit config → Advanced |

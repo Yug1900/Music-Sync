@@ -45,6 +45,27 @@ public sealed class Matching(Config c)
         return near.Count == 0 ? new("Missing", []) : new("Review", near, "Title and length match. Check the artist and album.");
     }
 
+    (Result Match, string Method) FindSong(Song r, ILookup<string, Media> titles, List<Media> index)
+    {
+        var result = Find(r.Track, titles[Normalize(r.Track.Title)]);
+        if (r.HandedOff && !string.IsNullOrEmpty(r.OutputHash) && result.Kind != "Unique")
+        {
+            long size = File.Exists(r.Output) ? new FileInfo(r.Output).Length : 0;
+            var exact = index.Where(m => (size == 0 || size == m.Size) &&
+                Paths.Within(m.Path, c.AppleMusic.MediaFolder) && !Paths.Within(m.Path, c.AppleMusic.ImportFolder) &&
+                Imports.Intact(m.Path, r.OutputHash)).ToList();
+            if (exact.Count == 1) return (new("Unique", exact), "SubmittedOutputSHA256");
+            if (exact.Count > 1) result = new("Ambiguous", exact, "Multiple managed copies of the submitted audio.");
+        }
+        return (result, "MetadataDurationReconciliation");
+    }
+
+    internal int CountMatches(List<Song> submitted, List<Media> index)
+    {
+        var titles = index.ToLookup(m => Normalize(m.Tags.GetValueOrDefault("title")));
+        return submitted.Count(song => FindSong(song, titles, index).Match.Kind == "Unique");
+    }
+
     internal int Reconcile(Journal state, Snapshot snapshot, List<Media> index)
     {
         var titles = index.ToLookup(m => Normalize(m.Tags.GetValueOrDefault("title")));
@@ -68,17 +89,7 @@ public sealed class Matching(Config c)
                 if (!ids.Contains(r.Track.Id) || paths.Contains(r.Destination)) continue;
                 r.MissingDestination = true;
             }
-            var result = Find(r.Track, titles[Normalize(r.Track.Title)]);
-            string method = "MetadataDurationReconciliation";
-            if (r.HandedOff && !string.IsNullOrEmpty(r.OutputHash) && result.Kind != "Unique")
-            {
-                long size = File.Exists(r.Output) ? new FileInfo(r.Output).Length : 0;
-                var exact = index.Where(m => (size == 0 || size == m.Size) &&
-                    Paths.Within(m.Path, state.MediaRoot) && !Paths.Within(m.Path, state.ImportRoot) &&
-                    Imports.Intact(m.Path, r.OutputHash)).ToList();
-                if (exact.Count == 1) { result = new("Unique", exact); method = "SubmittedOutputSHA256"; }
-                if (exact.Count > 1) result = new("Ambiguous", exact, "Multiple managed copies of the submitted audio.");
-            }
+            var (result, method) = FindSong(r, titles, index);
             r.Candidates = result.Candidates.Select(m => m.Path).ToArray();
             if (result.Kind == "Unique")
             {

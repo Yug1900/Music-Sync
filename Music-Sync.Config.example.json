@@ -12,7 +12,7 @@
     "AppleMusic.ImportFolder": "Select its existing Automatically Add to Apple Music subfolder.",
     "AppleMusic.CopySettingConfirmed": "Set true only after enabling Copy files to Media folder when adding to library in Apple Music > Settings > Files.",
     "AppleMusic.LaunchTarget": "Setup discovers the installed app when possible. Empty means open Apple Music yourself. Advanced example: shell:AppsFolder\\<installed-package-family>!App.",
-    "AppleMusic.WaitSeconds": "180–300 seconds; one wait per batch. Default: 240.",
+    "AppleMusic.WaitSeconds": "Maximum import wait on Windows desktop, fixed wait in legacy PowerShell. 180–300 seconds, default 240.",
     "Tools": "Executable names on PATH, or full paths. Example: C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe.",
     "Matching": "Track tags use Unicode NFC, trimmed/collapsed whitespace and case-insensitive comparison; default duration tolerance is 2 seconds. Playlist names always match exactly.",
     "Paths": "Windows environment variables such as %LOCALAPPDATA% are expanded in paths only. An empty Shortcut uses your Windows Desktop folder.",

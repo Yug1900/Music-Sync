@@ -48,11 +48,17 @@ public static class ParityChecks
             Reject(() => Review.Restore(c, "one", "RESTORE"), "Intact pending handoff was restored.");
             string managed = Path.Combine(c.AppleMusic.MediaFolder, "renamed.m4a"); File.Copy(output, managed);
             var managedFile = new Media { Path = managed, Size = new FileInfo(managed).Length, Duration = 5 };
+            var other = new Song { Track = new Track { Id = "two", Artist = "Artist", Album = "Album", Title = "Other", Duration = 100 }, Stage = "Submitted" };
+            var matching = new Matching(c);
+            Check(matching.CountMatches([song, other], [managedFile]) == 1 && song.Stage == "Unresolved" && !journal.CopyBehaviorValidated,
+                "A partial batch may show a matching hash without committing a confirmation.");
             Reconcile(journal, snapshot, [managedFile]);
             Check(song.Stage == "Confirmed" && song.Destination == managed && journal.CopyBehaviorValidated, "Exact hash fallback did not confirm.");
             string second = Path.Combine(c.AppleMusic.MediaFolder, "duplicate.m4a"); File.Copy(output, second);
             song.Stage = "Submitted"; song.Destination = "";
-            Reconcile(journal, snapshot, [managedFile, new Media { Path = second, Size = managedFile.Size, Duration = 5 }]);
+            var duplicate = new Media { Path = second, Size = managedFile.Size, Duration = 5 };
+            Check(matching.CountMatches([song], [managedFile, duplicate]) == 0, "Ambiguous copies do not finish the batch.");
+            Reconcile(journal, snapshot, [managedFile, duplicate]);
             Check(song.Stage == "Ambiguous" && song.Candidates.Length == 2, "Identical managed copies must be ambiguous.");
             song.Stage = "Confirmed"; File.WriteAllText(song.Import, "changed");
             var warnings = new List<string>(); Imports.Cleanup(c, journal, warnings);

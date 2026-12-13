@@ -264,7 +264,7 @@ public sealed class Config
         MusicSync.Paths.Safe(Paths.Workspace);
 
         if (AppleMusic.WaitSeconds is < 180 or > 300)
-            throw new InvalidDataException("Batch wait must be 180–300 seconds.");
+            throw new InvalidDataException("Maximum import wait must be 180–300 seconds.");
         if (Processing.CopyWorkers != 1 || Processing.TranscodeWorkers is < 1 or > 8)
             throw new InvalidDataException("Use one copy worker and 1–8 transcode workers.");
         if (!double.IsFinite(Processing.ReserveGiB) || Processing.ReserveGiB < 0 || Processing.ReportRetentionDays < 1)

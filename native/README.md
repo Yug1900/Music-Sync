@@ -33,6 +33,8 @@ If Navidrome returns a relative, tag-based path instead of the physical filename
 
 ## Scheduling and upgrades
 
+Scheduled runs and **Sync now** check changed files as Apple Music imports them. Verification finishes once every submitted track has a unique managed match. **Settings → Advanced → Maximum import wait** sets the fallback limit (240 seconds by default). **Verify now** still requests a final check immediately. If any imports remain pending, Music-Sync keeps the recovery files and leaves Apple Music open. After a successful sync it requests a normal close only for the Apple Music instance it launched.
+
 The tray shows a gray waveform when ready, a blue arrow during a run, a green check after success, an amber exclamation mark for attention, or a red cross after failure. Hover for progress or right-click for status and the schedule.
 
 The worker runs under the signed-in user. Schedules use Windows Task Scheduler, an interval of 1–744 hours, and local time. **Start in the tray at sign-in** is independent of the schedule. Closing keeps an available tray icon. Quit leaves independent workers running. Interactive first-import approval and previews finish within the desktop process.

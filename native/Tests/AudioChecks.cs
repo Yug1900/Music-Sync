@@ -89,6 +89,15 @@ public static class AudioChecks
             Directory.CreateDirectory(album);
             var imported = Path.Combine(album, "new.m4a");
             File.Move(output, imported);
+            using (File.Open(imported, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+            {
+                try
+                {
+                    await Audio.VerifyAsync(c, parallel, tracker, default);
+                    throw new InvalidOperationException("Managed audio still open for writing was accepted.");
+                }
+                catch (InvalidDataException ex) when (ex.InnerException is IOException) { }
+            }
             var verified = await Audio.VerifyAsync(c, parallel, tracker, default);
             Check(verified.Count == 1 && verified[0].Path == imported,
                 "Incremental verification detects changes while ignoring unchanged paths");

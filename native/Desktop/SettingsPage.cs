@@ -234,7 +234,8 @@ public sealed class SettingsPage : UserControl
                 catch (Exception ex) { SetStatus(ex.Message, error: true); }
             }));
             Edit("Apple Music process name", config.AppleMusic.ProcessName, value => config.AppleMusic.ProcessName = value);
-            Number("Batch verification wait (seconds)", config.AppleMusic.WaitSeconds, value => config.AppleMusic.WaitSeconds = value, 180, 300);
+            Caption("Music-Sync checks for imports as they arrive. After a successful sync, it closes Apple Music only if it opened it.");
+            Number("Maximum import wait (seconds)", config.AppleMusic.WaitSeconds, value => config.AppleMusic.WaitSeconds = value, 180, 300);
         });
         Options("Audio tools", () =>
         {

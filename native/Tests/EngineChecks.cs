@@ -37,6 +37,8 @@ public static class EngineChecks
             Directory.CreateDirectory(c.Source.Root);
             Directory.CreateDirectory(c.AppleMusic.ImportFolder);
             c.Validate();
+            using var launched = await Imports.StartAsync(c, ct);
+            Check(launched == null, "An already running application must not be closed by sync");
             var existing = Path.Combine(c.AppleMusic.MediaFolder, "existing.m4a");
             c.Source.ApiPathPrefix = "/music/";
             Directory.CreateDirectory(Path.GetDirectoryName(source)!);
@@ -83,27 +85,34 @@ public static class EngineChecks
                 "Unattended run waits for first-import approval", unattended);
 
             var managed = Path.Combine(c.AppleMusic.MediaFolder, "consumed.m4a");
-            bool asked = false, tookFile = false;
+            bool asked = false;
+            int checks = 0;
             var sync = await engine.RunAsync(Mode.Sync, (summary, selected) =>
             {
                 asked = true;
                 return summary.Status == "Preview ready" && summary.Success == 1 && selected == 1;
             }, () =>
             {
+                checks++;
+                if (checks == 1)
+                {
+                    File.WriteAllText(managed, "incomplete");
+                    return false;
+                }
+                if (checks != 3) return false;
                 var pending = Directory.EnumerateFiles(c.AppleMusic.ImportFolder, "*.m4a", SearchOption.AllDirectories).Single();
                 Check(Path.GetRelativePath(c.AppleMusic.ImportFolder, pending) == Path.ChangeExtension(Path.GetRelativePath(c.Source.Root, source), ".m4a"),
                     "Use the verified disk path for the import name");
-                File.Move(pending, managed);
-                tookFile = true;
-                return true;
+                File.Move(pending, managed, overwrite: true);
+                return false;
             }, ct);
             saved = Journal.Load(c);
             var song = saved.Tracks["new"];
-            Check(asked && tookFile && sync.Fatal == "" && sync.Result.Status == "Success" &&
+            Check(asked && checks >= 3 && sync.Fatal == "" && sync.Result.Status == "Success" &&
                 sync.Result.Success == 2 && sync.Counts.Submitted == 1 && sync.Counts.ImportsConfirmed == 1 &&
                 saved.CopyBehaviorValidated && song.Stage == "Confirmed" && song.Destination == managed &&
                 !File.Exists(song.Copy) && !File.Exists(song.Output) && File.Exists(source),
-                "Approved sync imports, verifies and cleans up its own workspace artifacts", sync);
+                "Automatic verification retries incomplete files and finishes without Verify now", sync);
 
             var second = await engine.RunAsync(Mode.Sync, ct: ct);
             Check(second.Fatal == "" && second.Result.Success == 2 && second.Counts.Selected == 0 &&
@@ -114,6 +123,13 @@ public static class EngineChecks
             string duplicateReport = await Duplicates.RunAsync(c, null, ct);
             using var parsed = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.ChangeExtension(duplicateReport, ".json")));
             Check(parsed.RootElement.GetProperty("FilesScanned").GetInt32() == 2, "Duplicate reports remain valid JSON with a short credential");
+
+            c.Navidrome.Password = "fixture-secret";
+            File.Delete(managed);
+            var early = await engine.RunAsync(Mode.Sync, verifyNow: () => true, ct: ct);
+            var pending = Journal.Load(c).Tracks["new"];
+            Check(early.Result.Status == "Needs attention" && early.Counts.Submitted == 1 && early.Counts.ImportsConfirmed == 0 &&
+                File.Exists(pending.Import) && File.Exists(pending.Output), "Verify now preserves unconfirmed imports", early);
         }
         finally
         {
