@@ -62,6 +62,7 @@ public sealed class Config
 
     public sealed class SourceSettings
     {
+        public bool DownloadFromNavidrome { get; set; }
         public string Root { get; set; } = "";
         public string ApiPathPrefix { get; set; } = "";
     }
@@ -205,7 +206,8 @@ public sealed class Config
         var copy = JsonSerializer.Deserialize<Config>(JsonSerializer.SerializeToUtf8Bytes(this, Json), Json)!;
         copy.loadedPath = loadedPath;
         copy.fingerprint = fingerprint;
-        copy.Source.Root = ExpandPath(Regex.IsMatch(Source.Root, "^[a-zA-Z]:$") ? Source.Root + Path.DirectorySeparatorChar : Source.Root);
+        if (!Source.DownloadFromNavidrome)
+            copy.Source.Root = ExpandPath(Regex.IsMatch(Source.Root, "^[a-zA-Z]:$") ? Source.Root + Path.DirectorySeparatorChar : Source.Root);
         copy.AppleMusic.MediaFolder = ExpandPath(AppleMusic.MediaFolder);
         copy.AppleMusic.ImportFolder = ExpandPath(AppleMusic.ImportFolder);
         copy.Paths.StateFile = ExpandPath(Paths.StateFile);
@@ -242,7 +244,8 @@ public sealed class Config
         if (!MusicSync.Paths.Within(AppleMusic.ImportFolder, AppleMusic.MediaFolder))
             throw new InvalidDataException("The import folder must be a distinct subdirectory of the managed-media folder.");
 
-        var trees = new List<string> { AppleMusic.MediaFolder, Source.Root, Paths.Workspace };
+        var trees = new List<string> { AppleMusic.MediaFolder, Paths.Workspace };
+        if (!Source.DownloadFromNavidrome) trees.Add(Source.Root);
         if (!string.IsNullOrEmpty(Paths.StateFile))
             trees.Add(Path.GetDirectoryName(Paths.StateFile) ?? Paths.StateFile);
 
@@ -256,7 +259,7 @@ public sealed class Config
 
         Navidrome.Validate();
         Require(PlaylistName, "PlaylistName");
-        RequireDirectory(Source.Root, "Source.Root");
+        if (!Source.DownloadFromNavidrome) RequireDirectory(Source.Root, "Source.Root");
         RequireDirectory(AppleMusic.ImportFolder, "AppleMusic.ImportFolder");
         Require(Paths.StateFile, "Paths.StateFile");
         Require(Paths.Workspace, "Paths.Workspace");

@@ -67,9 +67,8 @@ public static class Paths
 
     public static async Task<string> ResolveAsync(Config c, Track track, CancellationToken ct)
     {
-        long size = 0;
-        bool sized = track.Extra?.TryGetValue("size", out var bytes) == true &&
-                     long.TryParse(bytes.ToString(), out size) && size > 0;
+        long size = track.OriginalSize;
+        bool sized = size > 0;
         string relative = Relative(c, track.Path, sized);
         string direct = Mapped(c, relative);
         string prefix = c.Source.ApiPathPrefix.Replace('\\', '/');

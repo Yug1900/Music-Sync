@@ -151,12 +151,19 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
                 if (mode == Mode.Reconcile && !mappingFailure) continue;
                 try
                 {
-                    r.Source = await Paths.ResolveAsync(c, r.Track, ct);
+                    if (c.Source.DownloadFromNavidrome)
+                    {
+                        if (!r.Track.CanDownload)
+                            throw new InvalidDataException("Navidrome downloads require a FLAC original with a known file size.");
+                        r.Source = "Navidrome";
+                    }
+                    else r.Source = await Paths.ResolveAsync(c, r.Track, ct);
                     if (mappingFailure) r.Set("Eligible");
                     if (preview)
                     {
                         progress?.Report(new("Checking originals", checkedSources, eligible.Count, "sources checked", r.Label));
-                        Audio.ValidateSource(await Audio.ProbeAsync(c, r.Source, ct));
+                        if (!c.Source.DownloadFromNavidrome)
+                            Audio.ValidateSource(await Audio.ProbeAsync(c, r.Source, ct));
                     }
                     selected.Add(r);
                 }

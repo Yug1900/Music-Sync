@@ -78,9 +78,18 @@ internal static class Imports
 
     static string NamedPath(Config c, Song r, string root, bool collisions)
     {
-        string source = string.IsNullOrEmpty(r.Source) ? Paths.Source(c, r.Track.Path) : r.Source;
-        Check(source, c.Source.Root);
-        string relative = Path.ChangeExtension(Path.GetRelativePath(c.Source.Root, source), ".m4a");
+        string relative;
+        if (c.Source.DownloadFromNavidrome || r.Source == "Navidrome")
+        {
+            string name = string.Join("_", r.Label.Split(Path.GetInvalidFileNameChars()));
+            relative = $"Music-Sync - {name[..Math.Min(name.Length, 180)]}.m4a";
+        }
+        else
+        {
+            string source = string.IsNullOrEmpty(r.Source) ? Paths.Source(c, r.Track.Path) : r.Source;
+            Check(source, c.Source.Root);
+            relative = Path.ChangeExtension(Path.GetRelativePath(c.Source.Root, source), ".m4a");
+        }
         string path = Paths.Full(Path.Combine(root, relative));
         Check(path, root);
         string dir = Path.GetDirectoryName(path)!;

@@ -15,7 +15,8 @@ public static class EngineChecks
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         string source = Path.Combine(root, "Source", "Fixture Artist", "Fixture Artist - Fixture Album", "02 New Track.flac");
-        var serve = ServeAsync(listener, source, ct);
+        int downloads = 0;
+        var serve = ServeAsync(listener, source, () => Interlocked.Increment(ref downloads), ct);
         try
         {
             var c = new Config { PlaylistName = "iPod fixture" };
@@ -126,10 +127,36 @@ public static class EngineChecks
 
             c.Navidrome.Password = "fixture-secret";
             File.Delete(managed);
+            c.Source.DownloadFromNavidrome = true;
+            c.Source.Root = "";
+            c.Source.ApiPathPrefix = "/wrong/";
+            var remote = await engine.RunAsync(Mode.Preview, ct: ct);
+            Check(remote.Fatal == "" && remote.Counts.Selected == 1 && downloads == 0,
+                "Download preview needs no share and transfers no audio", remote);
+            await Preparation.CheckDownloadAsync(c, song.Track, ct);
+            Check(downloads == 1, "Setup checks download access");
+            foreach (string failure in new[] { "server error", "short download" })
+            {
+                var failed = await engine.RunAsync(Mode.Sync, verifyNow: () => true, ct: ct);
+                var retry = Journal.Load(c).Tracks["new"];
+                Check(failed.Fatal == "" && failed.Result.Failed == 1 && failed.Counts.Submitted == 0 &&
+                    retry.CopyHash == "" && !File.Exists(retry.Copy) &&
+                    !Directory.EnumerateFiles(c.Paths.Workspace, "*.partial", SearchOption.AllDirectories).Any(),
+                    $"A {failure} must leave no reusable or partial copy", failed);
+            }
             var early = await engine.RunAsync(Mode.Sync, verifyNow: () => true, ct: ct);
             var pending = Journal.Load(c).Tracks["new"];
             Check(early.Result.Status == "Needs attention" && early.Counts.Submitted == 1 && early.Counts.ImportsConfirmed == 0 &&
                 File.Exists(pending.Import) && File.Exists(pending.Output), "Verify now preserves unconfirmed imports", early);
+            Check(downloads == 4 && Imports.Intact(pending.Copy, Imports.Hash(source)) &&
+                Paths.Within(pending.Import, c.AppleMusic.ImportFolder), "Download retry stages the verified original without SMB");
+            await engine.RunAsync(Mode.Sync, ct: ct);
+            Check(downloads == 4, "Pending downloads are not resubmitted");
+            c.Source.DownloadFromNavidrome = false;
+            c.Source.Root = Path.Combine(root, "Source");
+            var manual = Review.PrepareManual(c, "new");
+            Check(Imports.Intact(manual, pending.OutputHash) && Paths.Within(manual, c.Paths.Workspace),
+                "A pending download can be recovered after switching back to a folder");
         }
         finally
         {
@@ -140,7 +167,7 @@ public static class EngineChecks
         }
     }
 
-    private static async Task ServeAsync(TcpListener listener, string source, CancellationToken ct)
+    private static async Task ServeAsync(TcpListener listener, string source, Func<int> nextDownload, CancellationToken ct)
     {
         while (true)
         {
@@ -157,6 +184,24 @@ public static class EngineChecks
             }
             var body = new char[bodyLength];
             Check(await reader.ReadBlockAsync(body, ct) == body.Length, "Loopback POST body is complete");
+            if (request == "POST /rest/download.view HTTP/1.1")
+            {
+                var fields = new string(body).Split('&');
+                Check(fields.Contains("id=new") && fields.Contains("u=fixture-user") &&
+                    fields.Any(f => f.StartsWith("t=")) && fields.Any(f => f.StartsWith("s=")) &&
+                    !new string(body).Contains("fixture-secret"), "Download uses the selected song ID and salted token");
+                byte[] audio = await File.ReadAllBytesAsync(source, ct);
+                audio = nextDownload() switch
+                {
+                    2 => """{"subsonic-response":{"status":"failed"}}"""u8.ToArray(),
+                    3 => audio[..^1],
+                    _ => audio
+                };
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\nContent-Length: {audio.Length}\r\nConnection: close\r\n\r\n"), ct);
+                await stream.WriteAsync(audio, ct);
+                continue;
+            }
             string payload = request switch
             {
                 "POST /rest/ping.view HTTP/1.1" => """

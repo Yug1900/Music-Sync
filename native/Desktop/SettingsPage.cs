@@ -180,12 +180,27 @@ public sealed class SettingsPage : UserControl
 
         Tab("Folders");
         Section("Original music");
+        var mode = new ComboBox
+        {
+            ItemsSource = new[] { "SMB or local folder", "Navidrome (Subsonic)" },
+            SelectedIndex = config.Source.DownloadFromNavidrome ? 1 : 0
+        };
+        Row("Download mode", mode);
+        read.Add(() => config.Source.DownloadFromNavidrome = mode.SelectedIndex == 1);
+        var folders = fields;
+        var sourceFields = new StackPanel();
+        void ShowSourceFields() => sourceFields.Visibility = mode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShowSourceFields();
+        mode.SelectionChanged += (_, _) => { dirty = true; ShowSourceFields(); };
+        folders.Children.Add(sourceFields);
+        fields = sourceFields;
         Folder("Source folder or network drive with your FLAC files", config.Source.Root, value => config.Source.Root = value);
         Options("Server path mapping", () =>
         {
             Caption("If Navidrome reports /music/Artist/Album, enter /music/ here. Leave blank for relative paths.");
             Edit("API path prefix (optional)", config.Source.ApiPathPrefix, value => config.Source.ApiPathPrefix = value);
         });
+        fields = folders;
         var find = new Button { Content = "Find folders" };
         find.SetResourceReference(StyleProperty, "Link");
         Section("Apple Music", find);
@@ -340,7 +355,14 @@ public sealed class SettingsPage : UserControl
                     draft.Validate();
                     var snapshot = await Navidrome.FetchAsync(draft, lifetime.Token);
                     if (snapshot.Entries.Count == 0)
-                        return (Message: "The selected playlist is empty. Add a track to check source mapping.", Error: true);
+                        return (Message: "The selected playlist is empty. Add a track to check the source.", Error: true);
+                    if (draft.Source.DownloadFromNavidrome)
+                    {
+                        var sample = snapshot.Entries.FirstOrDefault(t => t.CanDownload);
+                        if (sample == null) return (Message: "No FLAC original with a known file size in this playlist.", Error: true);
+                        await Preparation.CheckDownloadAsync(draft, sample, lifetime.Token);
+                        return (Message: "Navidrome downloads, tools and Apple Music folders are accessible.", Error: false);
+                    }
                     foreach (var entry in snapshot.Entries)
                     {
                         lifetime.Token.ThrowIfCancellationRequested();

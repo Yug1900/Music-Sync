@@ -25,6 +25,13 @@ public sealed class Track
     [JsonConverter(typeof(StringTag))] [JsonPropertyName("discNumber")] public string DiscNumber { get; set; } = "";
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] [JsonPropertyName("duration")] public double Duration { get; set; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+
+    internal long OriginalSize => Extra?.TryGetValue("size", out var bytes) == true &&
+        long.TryParse(bytes.ToString(), out var size) && size > 0 ? size : 0;
+
+    [JsonIgnore] public bool CanDownload => OriginalSize > 0 && (Extra?.TryGetValue("suffix", out var suffix) == true
+        ? suffix.ToString().Equals("flac", StringComparison.OrdinalIgnoreCase)
+        : Path.EndsWith(".flac", StringComparison.OrdinalIgnoreCase));
 }
 
 public sealed class Snapshot

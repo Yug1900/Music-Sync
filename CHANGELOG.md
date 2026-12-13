@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 (2026-12-13)
+
+### Download FLACs directly from Navidrome
+
+- Choose **Navidrome (Subsonic)** under **Settings → Folders → Download mode** to sync without mounting an SMB share. **SMB or local folder** stays selected by default. Switching back restores your folder and path prefix.
+- In Navidrome mode, **Check setup** tests download access on one track. **Preview** checks playlist metadata without downloading audio. Sync downloads missing FLACs and verifies their size before conversion.
+- Direct downloads require a server account with download permission and a reported file size for each FLAC. If a transfer times out, increase **Settings → Server → Connection options → Request timeout**.
+
 ## Project support (2026-12-13)
 
 The Python desktop app and PowerShell CLI are discontinued. [Move to the supported Windows app](README.md#windows-desktop) to continue receiving updates.

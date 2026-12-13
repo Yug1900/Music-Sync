@@ -16,7 +16,7 @@
 
 [Desktop design previews](docs/wpf/README.md) use sample data.
 
-Music-Sync compares one Navidrome playlist with your local library, finds missing songs, converts shared FLACs to **16-bit / 44.1 kHz ALAC** and verifies each local Apple Music copy before cleaning up temporary files.
+Music-Sync compares one Navidrome playlist with your local library and gets missing FLACs from a folder, SMB share or Navidrome. It converts them to **16-bit / 44.1 kHz ALAC** and verifies each local Apple Music copy before cleaning up temporary files.
 
 **Imports are append-only.** Playlist removals leave your music intact. Source changes leave confirmed copies untouched.
 
@@ -26,7 +26,7 @@ Music-Sync compares one Navidrome playlist with your local library, finds missin
 > Back up your music and sync state. Start with a small playlist and read the [AI disclaimer](#ai-disclaimer).
 
 1. Run **Music-Sync-Setup.exe** and open **Music-Sync** from Start.
-2. In **Settings**, [connect Navidrome, your SMB share and Apple Music](native/README.md#set-up-the-app).
+2. In **Settings**, [connect Navidrome, choose a source and set up Apple Music](native/README.md#set-up-the-app).
 3. Select **Preview** and review uncertain matches.
 4. Choose **Sync now**. Type `IMPORT` when prompted to approve the first import.
 5. After verification, check space and selections in **Apple Devices** and press **Sync**.

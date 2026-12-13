@@ -85,7 +85,7 @@ public static class Preparation
                     Record(song, "CopyInProgress");
                     try
                     {
-                        song.CopyHash = await CopyAsync(c, song.Source, song.Copy, ct).ConfigureAwait(false);
+                        song.CopyHash = await CopyAsync(c, song, ct).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (IsTrackFailure(ex))
                     {
@@ -135,38 +135,60 @@ public static class Preparation
         catch (DirectoryNotFoundException) { return false; }
     }
 
-    private static async Task<string> CopyAsync(Config c, string source, string destination, CancellationToken ct)
+    public static Task CheckDownloadAsync(Config c, Track track, CancellationToken ct) =>
+        Navidrome.DownloadAsync(c, track, ct, (input, token) => TransferAsync(input, null, track.OriginalSize, token));
+
+    private static async Task<string> TransferAsync(Stream input, FileStream? output, long? downloadSize, CancellationToken ct)
     {
-        if (!Paths.Within(source, c.Source.Root))
-            throw new InvalidDataException("The source escapes the configured library.");
-        Paths.Safe(source);
+        long length = downloadSize ?? input.Length;
+        var buffer = new byte[output == null ? 4 : 1024 * 1024];
+        int count = await input.ReadAtLeastAsync(buffer, 4, throwOnEndOfStream: false, cancellationToken: ct);
+        if (downloadSize.HasValue && !buffer.AsSpan(0, count).StartsWith("fLaC"u8))
+            throw new InvalidDataException("Expected an original FLAC file. Check the source and download permissions.");
+        if (output == null) return "";
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        while (count != 0)
+        {
+            if (count > length - output.Position)
+                throw new IOException("Original exceeds the expected file size.");
+            sha.AppendData(buffer.AsSpan(0, count));
+            await output.WriteAsync(buffer.AsMemory(0, count), ct).ConfigureAwait(false);
+            count = await input.ReadAsync(buffer, ct).ConfigureAwait(false);
+        }
+        output.Flush(true);
+        if (output.Length != length) throw new IOException("Original copy length differs from the expected file size.");
+        return Convert.ToHexString(sha.GetHashAndReset());
+    }
+
+    private static async Task<string> CopyAsync(Config c, Song song, CancellationToken ct)
+    {
+        string source = song.Source, destination = song.Copy;
         Paths.Safe(destination);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".partial";
         bool created = false;
         try
         {
-            await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
-                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            var length = input.Length;
-            var modified = File.GetLastWriteTimeUtc(source);
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            string hash;
             await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
                 created = true;
-                var buffer = new byte[1024 * 1024];
-                int count;
-                while ((count = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) != 0)
+                if (c.Source.DownloadFromNavidrome)
+                    hash = await Navidrome.DownloadAsync(c, song.Track, ct, (input, token) =>
+                        TransferAsync(input, output, song.Track.OriginalSize, token)).ConfigureAwait(false);
+                else
                 {
-                    sha.AppendData(buffer.AsSpan(0, count));
-                    await output.WriteAsync(buffer.AsMemory(0, count), ct).ConfigureAwait(false);
+                    Imports.Check(source, c.Source.Root);
+                    await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+                        64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    var length = input.Length;
+                    var modified = File.GetLastWriteTimeUtc(source);
+                    hash = await TransferAsync(input, output, null, ct).ConfigureAwait(false);
+                    if (input.Length != length || File.GetLastWriteTimeUtc(source) != modified)
+                        throw new IOException("Source changed during copy.");
                 }
-                output.Flush(true);
-                if (output.Length != length || input.Length != length || File.GetLastWriteTimeUtc(source) != modified)
-                    throw new IOException("Source changed during copy or copy length differs.");
             }
-            var hash = Convert.ToHexString(sha.GetHashAndReset());
             if (Imports.Hash(temporary) != hash)
                 throw new IOException("Local source-copy SHA-256 verification failed.");
             ct.ThrowIfCancellationRequested();
@@ -206,7 +228,7 @@ public static class Preparation
     }
 
     private static bool IsTrackFailure(Exception ex) =>
-        ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException
+        ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or TimeoutException
             or System.ComponentModel.Win32Exception or System.Text.Json.JsonException;
 
     private static void AssertSpace(Config c, List<Song> songs)
@@ -214,10 +236,12 @@ public static class Preparation
         double workspace = 0, destination = 0;
         foreach (var song in songs)
         {
-            if (!Paths.Within(song.Source, c.Source.Root))
-                throw new InvalidDataException("The source escapes the configured library.");
-            Paths.Safe(song.Source);
-            var length = new FileInfo(song.Source).Length;
+            long length = song.Track.OriginalSize;
+            if (!c.Source.DownloadFromNavidrome)
+            {
+                Imports.Check(song.Source, c.Source.Root);
+                length = new FileInfo(song.Source).Length;
+            }
             // Bound target audio by uncompressed stereo PCM plus container, artwork and tags.
             var duration = double.IsFinite(song.Track.Duration) ? Math.Max(0, song.Track.Duration) : 0;
             var estimate = (Math.Ceiling(duration) + 1) * 44100 * 2 * 2 * 1.05 + length + 1024 * 1024;

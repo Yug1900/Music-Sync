@@ -78,8 +78,24 @@ public static class Navidrome
         return (ping, rows.EnumerateArray().ToArray());
     }
 
-    private static async Task<JsonElement> RequestAsync(Config c, Uri baseUri, HttpClient client, string endpoint,
-        CancellationToken ct, string? id = null)
+    private static Task<JsonElement> RequestAsync(Config c, Uri baseUri, HttpClient client, string endpoint,
+        CancellationToken ct, string? id = null) =>
+        SendAsync(c, baseUri, client, endpoint, id, ct, async (stream, token) =>
+        {
+            using var json = await JsonDocument.ParseAsync(stream, cancellationToken: token);
+            if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                !json.RootElement.TryGetProperty("subsonic-response", out var data) ||
+                ReadString(data, "status") != "ok")
+                throw new InvalidDataException($"Navidrome {endpoint} rejected the request.");
+            return data.Clone();
+        });
+
+    internal static Task<string> DownloadAsync(Config c, Track track, CancellationToken ct,
+        Func<Stream, CancellationToken, Task<string>> read) =>
+        SendAsync(c, c.Navidrome.Validate(), Client, "download", track.Id, ct, read);
+
+    private static async Task<T> SendAsync<T>(Config c, Uri baseUri, HttpClient client, string endpoint,
+        string? id, CancellationToken ct, Func<Stream, CancellationToken, Task<T>> read)
     {
         string salt = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         string token = Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(c.Navidrome.Password + salt)));
@@ -95,21 +111,17 @@ public static class Navidrome
         if (id is not null)
             fields["id"] = id;
 
-        using var body = new FormUrlEncodedContent(fields);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(Math.Min(c.Navidrome.TimeoutSeconds, 4_294_967)));
         var url = new Uri(baseUri.AbsoluteUri.TrimEnd('/') + $"/rest/{endpoint}.view");
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(fields) };
         try
         {
-            using var response = await client.PostAsync(url, body, timeout.Token);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (!response.IsSuccessStatusCode)
                 throw new InvalidDataException($"Navidrome {endpoint} returned HTTP {(int)response.StatusCode}.");
-            using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
-            if (json.RootElement.ValueKind != JsonValueKind.Object ||
-                !json.RootElement.TryGetProperty("subsonic-response", out var data) ||
-                ReadString(data, "status") != "ok")
-                throw new InvalidDataException($"Navidrome {endpoint} rejected the request.");
-            return data.Clone();
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            return await read(stream, timeout.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

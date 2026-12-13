@@ -21,8 +21,10 @@ Back up your library and sync state. Start with one small playlist.
 | --- | --- |
 | **Apple Music → Settings → Files** | Note the Media folder. Enable **Copy files to Media folder when adding to library**. |
 | **Music-Sync → Settings → Server** | Enter the server URL and a dedicated non-admin login. Click **Load playlists** and choose one playlist. |
-| **Folders** | Point to your original FLACs on the SMB share. Use **Find folders** or **Browse** to select the Media folder and its existing automatic import folder. |
+| **Folders** | Under **Download mode**, choose **SMB or local folder** (default) or **Navidrome (Subsonic)**. Use **Find folders** or **Browse** to select the Media folder and its existing automatic import folder. |
 | **Settings** | Confirm Apple Music’s copy setting, select **Check setup**, then save. |
+
+Navidrome mode hides the source folder and path prefix. Switch back to SMB to see your saved values. Direct downloads require download permission and a file size for each FLAC in the playlist. **Check setup** reads the start of one FLAC. **Preview** checks playlist metadata only. **Sync now** downloads and validates missing tracks. If large downloads time out, increase **Server → Connection options → Request timeout**.
 
 Keep the settings file private. Windows permissions restrict access, but your account can read the password in plain text.
 
