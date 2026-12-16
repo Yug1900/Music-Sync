@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.1 (2026-12-16)
 
 - Music-Sync starts Apple Music minimized for imports. If Apple Music is already open, its window stays as you left it.
 
