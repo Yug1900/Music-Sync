@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Music-Sync starts Apple Music minimized for imports. If Apple Music is already open, its window stays as you left it.
+
 ## 1.4.0 (2026-12-13)
 
 ### Download FLACs directly from Navidrome

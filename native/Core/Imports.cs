@@ -25,46 +25,8 @@ internal static class Imports
         Paths.Safe(path);
     }
 
-    internal static async Task<Process?> StartAsync(Config c, CancellationToken ct)
-    {
-        using var current = Process.GetCurrentProcess();
-        Process? Running(out bool multiple)
-        {
-            var found = Process.GetProcessesByName(c.AppleMusic.ProcessName);
-            var local = found.Where(p => p.SessionId == current.SessionId).ToList();
-            multiple = local.Count > 1;
-            var app = local.FirstOrDefault();
-            foreach (var process in found)
-                if (process != app) process.Dispose();
-            return app;
-        }
-        using var existing = Running(out _);
-        if (existing != null) return null;
-        if (string.IsNullOrWhiteSpace(c.AppleMusic.LaunchTarget))
-            throw new InvalidOperationException("Open Apple Music and try again. Your converted files are ready.");
-        using var app = Process.Start(new ProcessStartInfo(c.AppleMusic.LaunchTarget) { UseShellExecute = true });
-        for (int i = 0; i < 20; i++)
-        {
-            await Task.Delay(1000, ct);
-            if (Running(out bool multiple) is not { } started) continue;
-            // AppsFolder activation can return a shell process or no process at all.
-            bool packaged = c.AppleMusic.LaunchTarget.StartsWith(@"shell:AppsFolder\AppleInc.AppleMusicWin_", StringComparison.OrdinalIgnoreCase)
-                && started.ProcessName.Equals("AppleMusic", StringComparison.OrdinalIgnoreCase);
-            if (!multiple && (started.Id == app?.Id || packaged))
-            {
-                try
-                {
-                    // Keep the process handle so a recycled PID cannot target a different window.
-                    _ = started.SafeHandle;
-                    return started;
-                }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-            }
-            started.Dispose();
-            return null;
-        }
-        throw new TimeoutException("Apple Music did not start. Nothing was submitted.");
-    }
+    internal static Task<Process?> StartAsync(Config c, CancellationToken ct) =>
+        AppleMusicLauncher.StartAsync(c.AppleMusic.ProcessName, c.AppleMusic.LaunchTarget, ct);
 
     internal static void Close(Process app, List<string> warnings)
     {

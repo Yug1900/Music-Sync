@@ -1143,15 +1143,12 @@ function Invoke-Processing([object[]] $Records, [hashtable] $State, [hashtable] 
 }
 
 function Start-AppleMusic([hashtable] $Config) {
-    if (Get-Process -Name $Config.AppleMusic.ProcessName -ErrorAction SilentlyContinue) { Write-SyncDiagnostic '[apple] Apple Music is already running' $Config; return }
-    Write-SyncDiagnostic '[apple] Starting configured Apple Music application' $Config
-    if ([string]::IsNullOrWhiteSpace($Config.AppleMusic.LaunchTarget)) { throw 'Apple Music is not running and LaunchTarget is not configured.' }
-    Start-Process -FilePath $Config.AppleMusic.LaunchTarget -WindowStyle Hidden | Out-Null
-    for ($i = 0; $i -lt 20; $i++) {
-        Start-Sleep -Seconds 1
-        if (Get-Process -Name $Config.AppleMusic.ProcessName -ErrorAction SilentlyContinue) { return }
-    }
-    throw 'Apple Music process did not appear after launch.'
+    if (-not ('MusicSync.AppleMusicLauncher' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'AppleMusicLauncher.cs') }
+    Write-SyncDiagnostic '[apple] Checking or starting Apple Music' $Config
+    $app = [MusicSync.AppleMusicLauncher]::StartAsync(
+        $Config.AppleMusic.ProcessName, $Config.AppleMusic.LaunchTarget, [Threading.CancellationToken]::None
+    ).GetAwaiter().GetResult()
+    if ($app) { $app.Dispose() }
 }
 
 function Get-NamedImportPath([hashtable] $Record, [hashtable] $Config) {
