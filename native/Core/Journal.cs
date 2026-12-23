@@ -55,6 +55,7 @@ public sealed class Journal
     public bool CopyBehaviorValidated { get; set; }
     public required Dictionary<string,Song> Tracks { get; set; }
     public Snapshot? LastSnapshot { get; set; }
+    public Dictionary<string, PlaylistLink> ApplePlaylists { get; set; } = [];
     public bool Reconciled { get; set; }
     [JsonExtensionData] public Dictionary<string,JsonElement>? Extra { get; set; }
 

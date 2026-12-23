@@ -83,6 +83,7 @@ public sealed class RunReport
 
 public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
 {
+    internal Func<PlaylistSync, CancellationToken, Task> UpdatePlaylist { get; init; } = ApplePlaylist.UpdateAsync;
     public const string Waiting = "Waiting for Apple Music";
 
     async Task<List<Media>> WaitForImportsAsync(List<Song> submitted, List<Media> index, MediaChangeTracker tracker,
@@ -177,13 +178,14 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
             journal.Save(c);
             if (mode == Mode.Reconcile) return report;
             Imports.Cleanup(c, journal, report.Counts.Warnings);
-            if (selected.Count == 0) return report;
+            bool syncPlaylist = mode == Mode.Sync && c.AppleMusic.SyncPlaylist;
+            if (selected.Count == 0 && !syncPlaylist) return report;
             if (!c.AppleMusic.CopySettingConfirmed)
             {
                 report.Counts.Warnings.Add("Enable copying in Apple Music, then confirm it in Settings.");
                 return report;
             }
-            if (!proven)
+            if (!proven && selected.Count > 0)
             {
                 if (approve == null)
                 {
@@ -199,28 +201,49 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
                     return report;
                 }
             }
-            await Preparation.RunAsync(c, journal, selected, progress, ct);
+            if (selected.Count > 0) await Preparation.RunAsync(c, journal, selected, progress, ct);
             var ready = selected.Where(r => r.Stage == "TranscodeComplete").ToList();
-            if (ready.Count == 0) return report;
-            progress?.Report(new("Starting Apple Music"));
-            using var launched = await Imports.StartAsync(c, ct);
-            foreach (var r in ready)
+            System.Diagnostics.Process? launched = null;
+            async Task SubmitAsync()
             {
-                ct.ThrowIfCancellationRequested();
-                if (Imports.Submit(c, journal, r)) report.Counts.Submitted++;
-                progress?.Report(new("Submitting to Apple Music", report.Counts.Submitted, ready.Count, "tracks submitted", r.Label));
+                progress?.Report(new("Starting Apple Music"));
+                launched = await Imports.StartAsync(c, ct);
+                foreach (var r in ready)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (Imports.Submit(c, journal, r)) report.Counts.Submitted++;
+                    progress?.Report(new("Submitting to Apple Music", report.Counts.Submitted, ready.Count, "tracks submitted", r.Label));
+                }
+                if (report.Counts.Submitted == 0) return;
+                var submitted = ready.Where(r => r.Stage == "Submitted").ToList();
+                index = await WaitForImportsAsync(submitted, index, tracker!, match, verifyNow, ct);
+                progress?.Report(new("Verifying imports", 0, report.Counts.Submitted, "imports verified"));
+                int verified = match.Reconcile(journal, snapshot, index);
+                report.Counts.ImportsConfirmed += verified;
+                journal.Save(c);
+                progress?.Report(new("Verifying imports", submitted.Count(s => s.Stage == "Confirmed"), report.Counts.Submitted, "imports verified"));
+                Imports.Cleanup(c, journal, report.Counts.Warnings);
             }
-            if (report.Counts.Submitted == 0) return report;
-            var submitted = ready.Where(r => r.Stage == "Submitted").ToList();
-            var after = await WaitForImportsAsync(submitted, index, tracker!, match, verifyNow, ct);
-            progress?.Report(new("Verifying imports", 0, report.Counts.Submitted, "imports verified"));
-            int verified = match.Reconcile(journal, snapshot, after);
-            report.Counts.ImportsConfirmed += verified;
-            journal.Save(c);
-            progress?.Report(new("Verifying imports", submitted.Count(s => s.Stage == "Confirmed"), report.Counts.Submitted, "imports verified"));
-            Imports.Cleanup(c, journal, report.Counts.Warnings);
-            if (launched != null && !ct.IsCancellationRequested && Summary.Calculate(journal, mode, report.Fatal).Status == "Success")
-                Imports.Close(launched, report.Counts.Warnings);
+
+            try
+            {
+                if (ready.Count > 0) await SubmitAsync();
+                if (syncPlaylist)
+                {
+                    var plan = PlaylistSync.Prepare(c, journal, index, report);
+                    if (plan != null)
+                    {
+                        progress?.Report(new("Updating Apple Music playlist"));
+                        if (ready.Count == 0) launched = await Imports.StartAsync(c, ct);
+                        await UpdatePlaylist(plan, ct);
+                        plan.Complete();
+                        report.Diagnostics.Add($"Verified Apple Music playlist with {plan.Tracks.Count} entries.");
+                    }
+                }
+                if (launched != null && !ct.IsCancellationRequested && Summary.Calculate(journal, mode, report.Fatal).Status == "Success")
+                    Imports.Close(launched, report.Counts.Warnings);
+            }
+            finally { launched?.Dispose(); }
         }
         catch (Exception ex)
         {

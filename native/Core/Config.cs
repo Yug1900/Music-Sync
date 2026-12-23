@@ -72,6 +72,7 @@ public sealed class Config
         public string ImportFolder { get; set; } = "";
         public string MediaFolder { get; set; } = "";
         public bool CopySettingConfirmed { get; set; }
+        public bool SyncPlaylist { get; set; }
         public string LaunchTarget { get; set; } = "";
         public string ProcessName { get; set; } = "AppleMusic";
         public int WaitSeconds { get; set; } = 240;

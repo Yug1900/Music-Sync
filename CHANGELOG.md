@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 (2026-12-22)
+
+- Enable experimental playlist sync under **Settings → Folders → Apple Music**. It defaults to off. Manual and scheduled syncs can maintain a dedicated Apple Music playlist in Navidrome order, including repeated tracks. Removals keep your library songs.
+- Only verified tracks are included. Missing songs join in their original positions once verified. Unchanged playlists skip the import.
+- This uses Windows UI Automation with idle Apple Music in English on an unlocked desktop. The window may appear, the playback queue changes, and music can play briefly before Music-Sync pauses it. Check History for incomplete updates before syncing in Apple Devices.
+
 ## 1.4.1 (2026-12-16)
 
 - Music-Sync starts Apple Music minimized for imports. If Apple Music is already open, its window stays as you left it.

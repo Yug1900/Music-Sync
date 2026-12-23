@@ -209,6 +209,9 @@ public sealed class SettingsPage : UserControl
         var import = Folder("Automatically Add to Apple Music", config.AppleMusic.ImportFolder, value => config.AppleMusic.ImportFolder = value);
         Toggle("I enabled “Copy files to Media folder when adding to library” in Apple Music",
             config.AppleMusic.CopySettingConfirmed, value => config.AppleMusic.CopySettingConfirmed = value);
+        Toggle("Sync the Navidrome playlist in Apple Music (experimental)",
+            config.AppleMusic.SyncPlaylist, value => config.AppleMusic.SyncPlaylist = value);
+        Caption("Maintains a separate Music-Sync playlist. Requires Apple Music in English and an unlocked desktop. Its window may appear and music may play briefly before pausing.");
 
         find.Click += (_, _) =>
         {

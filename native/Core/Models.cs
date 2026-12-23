@@ -36,6 +36,7 @@ public sealed class Track
 
 public sealed class Snapshot
 {
+    public string PlaylistId { get; set; } = "";
     public string Name { get; set; } = "";
     public string CapturedUtc { get; set; } = DateTime.UtcNow.ToString("O");
     public string ServerVersion { get; set; } = "";

@@ -10,6 +10,7 @@
     "Source.ApiPathPrefix": "Example: /music/ maps /music/Artist/Album/01.flac beneath Source.Root. Empty means the API path is already relative.",
     "AppleMusic.MediaFolder": "Check Apple Music > Settings > Files for the active managed-media folder. Example: C:\\Users\\YourName\\Music\\Apple Music\\Media.",
     "AppleMusic.ImportFolder": "Select its existing Automatically Add to Apple Music subfolder.",
+    "AppleMusic.SyncPlaylist": "Windows desktop only. Enable experimental automatic playlist mirroring. Requires Apple Music in English and an unlocked desktop. Playback may start briefly.",
     "AppleMusic.CopySettingConfirmed": "Set true only after enabling Copy files to Media folder when adding to library in Apple Music > Settings > Files.",
     "AppleMusic.LaunchTarget": "Setup discovers the installed app when possible. Empty means open Apple Music yourself. Advanced example: shell:AppsFolder\\<installed-package-family>!App.",
     "AppleMusic.WaitSeconds": "Maximum import wait on Windows desktop, fixed wait in legacy PowerShell. 180–300 seconds, default 240.",
@@ -32,6 +33,7 @@
     "ImportFolder": "",
     "MediaFolder": "",
     "CopySettingConfirmed": false,
+    "SyncPlaylist": false,
     "LaunchTarget": "",
     "ProcessName": "AppleMusic",
     "WaitSeconds": 240

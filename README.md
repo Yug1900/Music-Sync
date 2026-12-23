@@ -18,7 +18,9 @@
 
 Music-Sync compares one Navidrome playlist with your local library and gets missing FLACs from a folder, SMB share or Navidrome. It converts them to **16-bit / 44.1 kHz ALAC** and verifies each local Apple Music copy before cleaning up temporary files.
 
-**Imports are append-only.** Playlist removals leave your music intact. Source changes leave confirmed copies untouched.
+**Song imports are append-only.** Playlist removals leave your music intact. Source changes leave confirmed copies untouched.
+
+The Windows app can also [mirror the playlist in Apple Music](native/README.md#optional-playlist-sync). This experimental option is off by default. Apple Music may appear and play briefly during updates.
 
 ## Windows desktop
 

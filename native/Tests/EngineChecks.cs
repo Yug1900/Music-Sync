@@ -120,6 +120,30 @@ public static class EngineChecks
                 second.Counts.Submitted == 0 && File.Exists(managed) &&
                 !Directory.EnumerateFiles(c.AppleMusic.ImportFolder, "*.m4a", SearchOption.AllDirectories).Any(),
                 "Second sync leaves the verified library unchanged and does not resubmit", second);
+            Check(Journal.Load(c).ApplePlaylists.Count == 0, "Playlist sync defaults to off");
+            c.AppleMusic.SyncPlaylist = true;
+            int updates = 0;
+            var enabled = new Engine(c)
+            {
+                UpdatePlaylist = (plan, _) =>
+                {
+                    updates++;
+                    Check(plan.Tracks.Select(m => m.Path).SequenceEqual([existing, managed]), "Ordered verified library paths");
+                    if (updates == 1) throw new IOException("Playlist busy");
+                    plan.Remember("fixture-id");
+                    return Task.CompletedTask;
+                }
+            };
+            await enabled.RunAsync(Mode.Preview, ct: ct);
+            await enabled.RunAsync(Mode.Reconcile, ct: ct);
+            Check(updates == 0, "Preview and reconciliation never change playlists");
+            var busy = await enabled.RunAsync(Mode.Sync, ct: ct);
+            Check(busy.Fatal == "Playlist busy" && busy.Result.Success == 2, "Preserve audio confirmations on playlist failure", busy);
+            var retryPlaylist = await enabled.RunAsync(Mode.Sync, ct: ct);
+            var unchanged = await enabled.RunAsync(Mode.Sync, ct: ct);
+            Check(retryPlaylist.Result.Status == "Success" && unchanged.Result.Status == "Success" && updates == 2 &&
+                Journal.Load(c).ApplePlaylists["playlist"].AppleId == "fixture-id", "Retry even without new audio, then skip unchanged playlists", retryPlaylist);
+            c.AppleMusic.SyncPlaylist = false;
             c.Navidrome.Password = "a";
             string duplicateReport = await Duplicates.RunAsync(c, null, ct);
             using var parsed = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.ChangeExtension(duplicateReport, ".json")));
@@ -157,6 +181,9 @@ public static class EngineChecks
             var manual = Review.PrepareManual(c, "new");
             Check(Imports.Intact(manual, pending.OutputHash) && Paths.Within(manual, c.Paths.Workspace),
                 "A pending download can be recovered after switching back to a folder");
+            File.Copy(pending.Output, managed);
+            await engine.RunAsync(Mode.Reconcile, ct: ct);
+            PlaylistChecks.Run(c, [new() { Path = existing }, new() { Path = managed }]);
         }
         finally
         {
@@ -211,7 +238,7 @@ public static class EngineChecks
                     "playlists":{"playlist":[{"id":"playlist","name":"iPod fixture"}]}
                     """,
                 "POST /rest/getPlaylist.view HTTP/1.1" when new string(body).Contains("id=playlist", StringComparison.Ordinal) => """
-                    "playlist":{"entry":[
+                    "playlist":{"id":"playlist","songCount":2,"entry":[
                     {"id":"existing","title":"Existing Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":1,"path":"01 Existing Track.flac"},
                     {"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":2,"size":SIZE,"path":"Fixture Artist/Fixture Album/01-02 New Track.flac"}
                     ]}

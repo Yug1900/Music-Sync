@@ -46,9 +46,14 @@ public static class Navidrome
         }
         if (entries.Any(entry => entry is null || string.IsNullOrWhiteSpace(entry.Id)))
             throw new InvalidDataException("The playlist contains a track without an ID.");
+        if (c.AppleMusic.SyncPlaylist && (ReadString(playlist, "id") != id ||
+            !playlist.TryGetProperty("songCount", out var count) || !int.TryParse(count.ToString(), out int expected) ||
+            expected != entries.Count))
+            throw new InvalidDataException("Navidrome did not confirm the playlist ID and full song count. Try syncing again.");
 
         return new Snapshot
         {
+            PlaylistId = id,
             Name = c.PlaylistName,
             Entries = entries,
             ServerVersion = ReadString(ping, "serverVersion") ?? "not reported",

@@ -66,13 +66,15 @@ public static class ConfigChecks
             File.WriteAllText(path, "\uFEFF{\"PlaylistName\":\"Partial setup\"}");
             var partial = Config.Load(path);
             Check(partial.PlaylistName == "Partial setup" && partial.Processing.ScanWorkers == 4 &&
-                  partial.Navidrome.Password.Length == 0 && !partial.Source.DownloadFromNavidrome, "partial legacy JSON retains defaults");
+                  partial.Navidrome.Password.Length == 0 && !partial.Source.DownloadFromNavidrome &&
+                  !partial.AppleMusic.SyncPlaylist, "partial legacy JSON retains defaults");
+            partial.AppleMusic.SyncPlaylist = true;
             partial.Source.DownloadFromNavidrome = true;
             partial.Source.Root = @"M:\Music";
             partial.Source.ApiPathPrefix = "/music/";
             partial.Save(path);
             var download = Config.Load(path).Expanded();
-            Check(download.Source.DownloadFromNavidrome && download.Source.Root == partial.Source.Root &&
+            Check(download.AppleMusic.SyncPlaylist && download.Source.DownloadFromNavidrome && download.Source.Root == partial.Source.Root &&
                 download.Source.ApiPathPrefix == partial.Source.ApiPathPrefix, "Download mode preserves SMB settings");
             File.WriteAllText(path, "{\"Navidrome\":{\"AllowHttp\":\"false\"}}");
             Expect<InvalidDataException>(() => Config.Load(path));
@@ -93,6 +95,13 @@ public static class ConfigChecks
               snapshot.Entries.Count == 1 && snapshot.Entries[0].Id == "song" && snapshot.Entries[0].Number == "3",
             "snapshot preserves exact playlist match and track metadata");
         Check(handler.Salts.Count == 3, "each request has a fresh salt");
+        config.AppleMusic.SyncPlaylist = true;
+        try
+        {
+            await Navidrome.FetchAsync(config, client, CancellationToken.None);
+            throw new Exception("Unverified playlist snapshot accepted.");
+        }
+        catch (InvalidDataException ex) { Check(ex.Message.Contains("song count"), "reject incomplete snapshots"); }
         var track = snapshot.Entries.Single();
         Check(track.CanDownload && track.Path == "", "Download eligibility does not require a server path");
         track.Extra!.Remove("size");

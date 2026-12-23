@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <Compile Include="../../src/AppleMusicLauncher.cs" Link="AppleMusicLauncher.cs" />
     <Compile Include="../../src/Mp4Metadata.cs" Link="Mp4Metadata.cs" />
     <Compile Include="../../src/MediaChangeTracker.cs" Link="MediaChangeTracker.cs" />
