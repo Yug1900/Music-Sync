@@ -6,7 +6,7 @@ namespace MusicSync;
 
 public sealed class PlaylistLink
 {
-    public required string Name { get; init; }
+    public required string Name { get; set; }
     public string AppleId { get; set; } = "";
     public string VerifiedHash { get; set; } = "";
 }
@@ -15,6 +15,18 @@ internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink 
 {
     internal PlaylistLink Link => link;
     internal List<Media> Tracks => tracks;
+    internal string Name { get; } = DisplayName(journal.LastSnapshot!.Name);
+
+    internal static string DisplayName(string source)
+    {
+        string name = string.Join("_", source.Split(Path.GetInvalidFileNameChars()));
+        if (name.Length > 80) name = name[..(char.IsHighSurrogate(name[79]) ? 79 : 80)];
+        name = name.TrimEnd(' ', '.');
+        if (string.IsNullOrWhiteSpace(name) || System.Text.RegularExpressions.Regex.IsMatch(name,
+            @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) *(?:\.|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            throw new InvalidDataException("Choose a playlist name that Windows can use as a file name.");
+        return name;
+    }
 
     internal static PlaylistSync? Prepare(Config c, Journal journal, List<Media> index, RunReport report)
     {
@@ -37,18 +49,18 @@ internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink 
             report.Counts.Warnings.Add($"Apple Music playlist has {tracks.Count} verified entries. Skipped {missing} unavailable entries.");
             if (tracks.Count == 0) return null;
         }
+        string name = DisplayName(snapshot.Name);
         if (!journal.ApplePlaylists.TryGetValue(snapshot.PlaylistId, out var link))
         {
             if (tracks.Count == 0) return null;
-            string name = string.Join("_", snapshot.Name.Split(Path.GetInvalidFileNameChars()));
-            if (name.Length > 80) name = name[..(char.IsHighSurrogate(name[79]) ? 79 : 80)].TrimEnd();
-            link = new() { Name = $"Music-Sync - {name} [{Guid.NewGuid().ToString("N")[..8]}]" };
+            link = new() { Name = name };
             journal.ApplePlaylists.Add(snapshot.PlaylistId, link);
         }
-        if (link.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !link.Name.StartsWith("Music-Sync - ", StringComparison.Ordinal))
+        if (link.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || string.IsNullOrWhiteSpace(link.Name))
             throw new InvalidDataException("Invalid managed playlist name.");
         string hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(tracks.Select(m => m.Path))));
-        if (link.VerifiedHash == hash)
+        if (link.AppleId == "") link.Name = name;
+        if (link.Name == name && link.VerifiedHash == hash)
         {
             report.Diagnostics.Add("Apple Music playlist unchanged.");
             return null;
@@ -62,6 +74,7 @@ internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink 
     internal void Remember(string appleId)
     {
         link.AppleId = appleId;
+        link.Name = Name;
         journal.Save(config);
     }
 
@@ -75,7 +88,7 @@ internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink 
     internal string WriteBatch(IEnumerable<Media> batch)
     {
         string dir = Path.Combine(config.Paths.Workspace, Guid.NewGuid().ToString("N"));
-        string path = Path.Combine(dir, link.Name + ".m3u8");
+        string path = Path.Combine(dir, Name + ".m3u8");
         Imports.Check(path, config.Paths.Workspace);
         Directory.CreateDirectory(dir);
         try

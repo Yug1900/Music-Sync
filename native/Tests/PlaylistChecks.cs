@@ -4,8 +4,27 @@ static class PlaylistChecks
 {
     public static void Run(Config c, List<Media> files)
     {
+        var numbered = new Media { Tags = { ["title"] = "Track 8", ["artist"] = "Test", ["album"] = "Record", ["track"] = "2/10" } };
+        if (!ApplePlaylist.Matches("Track 2 Track 8 Test Record 1 minute", numbered) ||
+            !ApplePlaylist.Matches("Track 8 Test Record 1 minute", numbered) ||
+            !ApplePlaylist.Matches("Track 2 Track 8 1 minute", numbered, album: true) ||
+            ApplePlaylist.Matches("Track 3 Track 8 Test Record 1 minute", numbered) ||
+            ApplePlaylist.Matches("Track 2 Other Test Record 1 minute", numbered) ||
+            ApplePlaylist.Loaded("AMP.Services.CommonModels.TrackLockup") || ApplePlaylist.Loaded(""))
+            throw new Exception("Verify numbered and unnumbered labels without accepting unrelated or unloaded rows.");
+        if (PlaylistSync.DisplayName("Favorite Tracks") != "Favorite Tracks" ||
+            PlaylistSync.DisplayName("a/b") != "a_b") throw new Exception("Use the source name without a prefix or suffix.");
         var state = Journal.Load(c);
         var snapshot = state.LastSnapshot!;
+        var link = state.ApplePlaylists[snapshot.PlaylistId];
+        link.Name = "Music-Sync - iPod fixture [abcd1234]";
+        var upgrade = PlaylistSync.Prepare(c, state, files, new())!;
+        if (upgrade.Name != snapshot.Name || upgrade.Link.AppleId != "fixture-id" || upgrade.Name == upgrade.Link.Name)
+            throw new Exception("Existing playlists must migrate even when the song order is unchanged.");
+        upgrade.Remember(upgrade.Link.AppleId);
+        upgrade.Complete();
+        if (Journal.Load(c).ApplePlaylists[snapshot.PlaylistId].Name != snapshot.Name ||
+            PlaylistSync.Prepare(c, state, files, new()) != null) throw new Exception("Persist the verified title once.");
         var first = state.Tracks["existing"];
         var second = state.Tracks["new"];
         var missing = new Track { Id = "missing" };

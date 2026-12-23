@@ -26,7 +26,7 @@ internal static class Imports
     }
 
     internal static Task<Process?> StartAsync(Config c, CancellationToken ct) =>
-        AppleMusicLauncher.StartAsync(c.AppleMusic.ProcessName, c.AppleMusic.LaunchTarget, ct);
+        AppleMusicLauncher.StartAsync(c.AppleMusic.ProcessName, c.AppleMusic.LaunchTarget, ct, minimized: !c.AppleMusic.SyncPlaylist);
 
     internal static void Close(Process app, List<string> warnings)
     {

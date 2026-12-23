@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.1 (2026-12-22)
+
+- Playlist sync now opens Apple Music in a normal window so the Library menu is available. Song-only imports still start minimized.
+- Fixed verification of numbered tracks and large playlists. Music-Sync loads off-screen entries before comparing them and stops if it cannot read a row.
+- The managed playlist now uses the Navidrome name without a Music-Sync prefix or random suffix. The next sync renames an existing linked playlist in place. If another playlist has that name, Music-Sync reports a conflict and leaves it alone.
+
 ## 1.5.0 (2026-12-22)
 
 - Enable experimental playlist sync under **Settings → Folders → Apple Music**. It defaults to off. Manual and scheduled syncs can maintain a dedicated Apple Music playlist in Navidrome order, including repeated tracks. Removals keep your library songs.

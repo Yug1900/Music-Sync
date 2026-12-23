@@ -68,7 +68,7 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
     static void Expand(Element e) => ((ExpandCollapsePattern)e.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
     static SelectionItemPattern Selection(Element e) => (SelectionItemPattern)e.GetCurrentPattern(SelectionItemPattern.Pattern);
 
-    Element Wait(Func<Element?> find, string target, int seconds = 8)
+    Element Wait(Func<Element?> find, string target, int seconds = 8, Func<string>? detail = null)
     {
         long end = Environment.TickCount64 + seconds * 1000L;
         do
@@ -78,32 +78,71 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
             catch (ElementNotAvailableException) { }
             Thread.Sleep(80);
         } while (Environment.TickCount64 < end);
-        throw new IOException($"Could not verify {target} in Apple Music.");
+        throw new IOException($"Could not verify {target} in Apple Music." + (detail == null ? "" : " " + detail()));
     }
 
-    Element? Sidebar()
+    // WinUI can cache the pre-rename automation name on both the sidebar item and header.
+    static string Title(Element item) =>
+        item.FindFirst(TreeScope.Descendants, Is(Element.ControlTypeProperty, ControlType.Text))?.Current.Name ?? item.Current.Name;
+
+    Element? Sidebar(string? name = null)
     {
-        var entries = main.FindAll(TreeScope.Descendants, Named(ControlType.ListItem, plan.Link.Name))
-            .Cast<Element>().Where(e => e.Current.AutomationId.EndsWith("-IKIND:ePlaylist", StringComparison.Ordinal)).ToList();
-        if (entries.Count > 1 || entries.Count == 1 && plan.Link.AppleId != "" && entries[0].Current.AutomationId != plan.Link.AppleId)
-            throw new IOException("The managed playlist name or identity conflicts with another playlist.");
+        name ??= plan.Link.Name;
+        var host = Id("MenuItemsHost") ?? throw new IOException("The Apple Music sidebar is unavailable.");
+        var entries = host.FindAll(TreeScope.Descendants, Is(Element.ControlTypeProperty, ControlType.ListItem))
+            .Cast<Element>().Where(e => e.Current.AutomationId.StartsWith("DBID:", StringComparison.Ordinal)
+                && Title(e).Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (entries.Count > 1 || entries.Count == 1 &&
+            (!entries[0].Current.AutomationId.EndsWith("-IKIND:ePlaylist", StringComparison.Ordinal) ||
+             plan.Link.AppleId != "" && entries[0].Current.AutomationId != plan.Link.AppleId))
+            throw new IOException($"Another Apple Music playlist already uses the name “{name}”.");
         return entries.SingleOrDefault();
     }
 
-    bool Selected() => Sidebar() is { } e && e.Current.AutomationId == plan.Link.AppleId && Selection(e).Current.IsSelected &&
-        Id("ContainerDetailHeaderLockupRegularContent")?.Current.Name == plan.Link.Name;
+    bool Selected()
+    {
+        if (Sidebar() is not { } entry || entry.Current.AutomationId != plan.Link.AppleId ||
+            !Selection(entry).Current.IsSelected || Id("ContainerDetailHeaderLockupRegularContent") is not { } header)
+            return false;
+        return Title(header) == plan.Link.Name;
+    }
+
+    void Rename()
+    {
+        if (!Selected()) throw new IOException("Playlist selection changed.");
+        Click(Wait(() => main.FindFirst(TreeScope.Descendants, Named(ControlType.Button, "Edit")), "Edit Playlist"));
+        var dialog = Wait(() => main.FindFirst(TreeScope.Descendants, Named(ControlType.Window, "Edit Playlist")), "the playlist editor");
+        var title = Wait(() => dialog.FindFirst(TreeScope.Descendants, Named(ControlType.Edit, "Playlist Title")), "the playlist title");
+        var value = (ValuePattern)title.GetCurrentPattern(ValuePattern.Pattern);
+        if (value.Current.Value != plan.Link.Name || !Selected())
+            throw new IOException("The selected playlist title changed.");
+        value.SetValue(plan.Name);
+        if (value.Current.Value != plan.Name) throw new IOException("Apple Music rejected the playlist title.");
+        Click(Wait(() => dialog.FindFirst(TreeScope.Descendants, Named(ControlType.Button, "Done")), "Done"));
+        Wait(() => Sidebar(plan.Name) is { } item && Title(item) == plan.Name ? item : null, "the renamed playlist");
+        plan.Remember(plan.Link.AppleId);
+        SelectPlaylist();
+    }
 
     void SelectPlaylist()
     {
-        var entry = Wait(Sidebar, "the managed playlist");
+        var entry = Wait(() => Sidebar(), "the managed playlist");
         if (plan.Link.AppleId == "") plan.Remember(entry.Current.AutomationId);
         Selection(entry).Select();
         Wait(() => Selected() ? main : null, "the selected playlist");
     }
 
     static string Tag(Media m, string key) => m.Tags.GetValueOrDefault(key) ?? "";
-    static bool Matches(string row, Media m) =>
-        row.StartsWith($"{Tag(m, "title")} {Tag(m, "artist")} {Tag(m, "album")} ", StringComparison.OrdinalIgnoreCase);
+    internal static bool Matches(string row, Media m, bool album = false)
+    {
+        string expected = album ? Tag(m, "title") : $"{Tag(m, "title")} {Tag(m, "artist")} {Tag(m, "album")}";
+        if (row.StartsWith(expected + " ", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!row.StartsWith("Track ", StringComparison.Ordinal)) return false;
+        int end = row.IndexOf(' ', 6);
+        return end > 6 && int.TryParse(row.AsSpan(6, end - 6), out int number) &&
+            (!int.TryParse(Tag(m, "track").Split('/')[0], out int tag) || tag == number) &&
+            row.AsSpan(end + 1).StartsWith(expected + " ", StringComparison.OrdinalIgnoreCase);
+    }
 
     List<Element> Rows()
     {
@@ -120,14 +159,33 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         return rows;
     }
 
-    static string RowName(Element row)
+    internal static bool Loaded(string name) => !string.IsNullOrWhiteSpace(name) &&
+        !name.StartsWith("AMP.Services.CommonModels.", StringComparison.Ordinal);
+
+    string RowName(List<Element> rows, int i)
     {
-        try { return row.Current.Name; }
-        catch (ElementNotAvailableException)
+        var row = rows[i];
+        string Read()
         {
-            ((VirtualizedItemPattern)row.GetCurrentPattern(VirtualizedItemPattern.Pattern)).Realize();
-            return row.Current.Name;
+            try { return row.Current.Name; }
+            catch (ElementNotAvailableException) { return ""; }
         }
+        string name = Read();
+        if (Loaded(name)) return name;
+        // WinUI may return a model type name until the row is brought into view.
+        // Load a screenful at a time, then target this row if the window is small.
+        foreach (int target in new[] { Math.Min(i + 16, rows.Count - 1), i })
+        {
+            ((VirtualizedItemPattern)rows[target].GetCurrentPattern(VirtualizedItemPattern.Pattern)).Realize();
+            for (int n = 0; n < (target == i ? 50 : 5); n++)
+            {
+                ct.ThrowIfCancellationRequested();
+                Thread.Sleep(40);
+                name = Read();
+                if (Loaded(name)) return name;
+            }
+        }
+        throw new IOException($"Could not read Apple Music row {i + 1}. No further changes were made.");
     }
 
     void More(Element row)
@@ -158,13 +216,14 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
     {
         CheckDesktop();
         var rows = Rows();
-        if (!Selected() || position >= rows.Count || !Matches(RowName(rows[position]), media))
+        if (!Selected() || position >= rows.Count || !Matches(RowName(rows, position), media))
             throw new IOException("Could not identify the repeated song.");
         More(rows[position]);
         Click(Wait(() => Menu("Show Album in Library"), "Show Album in Library"));
         Wait(() => Id("ContainerDetailHeaderLockupRegularContent") is { } header &&
             header.Current.Name.StartsWith(Tag(media, "album") + " ", StringComparison.OrdinalIgnoreCase) ? header : null, "the song album");
-        var song = Rows().SingleOrDefault(e => RowName(e).StartsWith(Tag(media, "title") + " ", StringComparison.OrdinalIgnoreCase));
+        var album = Rows();
+        var song = album.Where((e, i) => Matches(RowName(album, i), media, album: true)).SingleOrDefault();
         if (song == null) throw new IOException("The album track could not be identified.");
         More(song);
         Expand(Wait(() => Menu("Add to Playlist"), "Add to Playlist"));
@@ -192,7 +251,8 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         string path = plan.WriteBatch(batch);
         try
         {
-            Click(Wait(() => Id("MoreButton"), "sidebar actions"));
+            Click(Wait(() => Id("MoreButton") is { Current.IsEnabled: true, Current.IsOffscreen: false } button ? button : null,
+                "sidebar actions", 20));
             Expand(Wait(() => Menu("Library"), "the Library menu"));
             Click(Wait(() => Menu("Add Files To Library"), "Add Files To Library"));
             var dialog = Wait(() => main.FindFirst(TreeScope.Children, new AndCondition(
@@ -218,9 +278,31 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         }
     }
 
+    internal void Verify()
+    {
+        string detail = "Playlist selection changed.";
+        Wait(() =>
+        {
+            if (!Selected()) return null;
+            var rows = Rows();
+            if (rows.Count != plan.Tracks.Count)
+            {
+                detail = $"Expected {plan.Tracks.Count} entries, found {rows.Count}.";
+                return null;
+            }
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (Matches(RowName(rows, i), plan.Tracks[i])) continue;
+                detail = $"The first differing entry was at position {i + 1}.";
+                return null;
+            }
+            return Selected() ? main : null;
+        }, "the final playlist order and count", 30, () => detail);
+    }
+
     void Update()
     {
-        var transport = Wait(() => Id("TransportControl_PlayPauseStop"), "playback controls");
+        var transport = Wait(() => Id("TransportControl_PlayPauseStop"), "playback controls", 20);
         if (transport.Current.Name != "Play" || Id("PrimaryButton") != null || Menu("Library") != null ||
             main.FindFirst(TreeScope.Children, Is(Element.ClassNameProperty, "#32770")) != null)
             throw new IOException("Apple Music must be idle and in English.");
@@ -230,14 +312,20 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         int next = 0;
         if (plan.Link.AppleId != "")
         {
+            // Recover if the previous run stopped after Done but before saving the new title.
+            if (plan.Link.Name != plan.Name && Sidebar(plan.Name) is { } renamed && Title(renamed) == plan.Name)
+                plan.Remember(renamed.Current.AutomationId);
             SelectPlaylist();
+            if (plan.Link.Name != plan.Name) Rename();
             var rows = Rows();
             List<Element> remove = [];
-            foreach (var row in rows)
+            for (int i = 0; i < rows.Count; i++)
             {
-                if (next < plan.Tracks.Count && Matches(RowName(row), plan.Tracks[next])) next++;
-                else remove.Add(row);
+                string name = RowName(rows, i);
+                if (next < plan.Tracks.Count && Matches(name, plan.Tracks[next])) next++;
+                else remove.Add(rows[i]);
             }
+            if (remove.Count == 0 && next == plan.Tracks.Count && Selected()) return;
             // Keep the longest prefix already present in order. Removing a row never removes a library file.
             foreach (var row in remove.AsEnumerable().Reverse())
             {
@@ -245,7 +333,7 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
                 Remove(row);
             }
         }
-        else if (Sidebar() != null) throw new IOException("A playlist with the generated name already exists.");
+        else if (Sidebar() != null) throw new IOException($"Another Apple Music playlist already uses the name “{plan.Name}”.");
 
         var seen = new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < next; i++) seen.TryAdd(plan.Tracks[i].Path, i);
@@ -261,12 +349,6 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
             while (next < plan.Tracks.Count && seen.TryAdd(plan.Tracks[next].Path, next)) next++;
             Import(plan.Tracks.GetRange(start, next - start));
         }
-        Wait(() =>
-        {
-            if (!Selected()) return null;
-            var rows = Rows();
-            return rows.Count == plan.Tracks.Count && rows.Select((row, i) => Matches(RowName(row), plan.Tracks[i])).All(match => match)
-                ? main : null;
-        }, "the final playlist order and count", 30);
+        Verify();
     }
 }

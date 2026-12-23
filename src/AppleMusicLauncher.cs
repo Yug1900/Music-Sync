@@ -18,7 +18,10 @@ public static class AppleMusicLauncher
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr window);
 
-    public static async Task<Process?> StartAsync(string processName, string launchTarget, CancellationToken ct)
+    public static Task<Process?> StartAsync(string processName, string launchTarget, CancellationToken ct) =>
+        StartAsync(processName, launchTarget, ct, minimized: true);
+
+    public static async Task<Process?> StartAsync(string processName, string launchTarget, CancellationToken ct, bool minimized)
     {
         using var current = Process.GetCurrentProcess();
         Process? Running(out bool multiple)
@@ -35,7 +38,11 @@ public static class AppleMusicLauncher
         if (existing != null) return null;
         if (string.IsNullOrWhiteSpace(launchTarget))
             throw new InvalidOperationException("Open Apple Music and try again. Your converted files are ready.");
-        using var app = Process.Start(new ProcessStartInfo(launchTarget) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized });
+        using var app = Process.Start(new ProcessStartInfo(launchTarget)
+        {
+            UseShellExecute = true,
+            WindowStyle = minimized ? ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal
+        });
         for (int i = 0; i < 200; i++)
         {
             await Task.Delay(100, ct);
@@ -56,7 +63,7 @@ public static class AppleMusicLauncher
                         started.Dispose();
                         continue;
                     }
-                    if (window != IntPtr.Zero && !IsIconic(window))
+                    if (minimized && window != IntPtr.Zero && !IsIconic(window))
                         ShowWindowAsync(window, SW_SHOWMINNOACTIVE);
                     return started;
                 }
