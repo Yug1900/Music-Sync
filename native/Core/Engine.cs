@@ -236,7 +236,8 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
                         progress?.Report(new("Updating Apple Music playlist"));
                         if (ready.Count == 0) launched = await Imports.StartAsync(c, ct);
                         await UpdatePlaylist(plan, ct);
-                        plan.Complete();
+                        if (plan.Tracks.Count > 0 && plan.Link.AppleId == "")
+                            throw new InvalidDataException("Apple Music playlist was not identified.");
                         report.Diagnostics.Add($"Verified Apple Music playlist with {plan.Tracks.Count} entries.");
                     }
                 }

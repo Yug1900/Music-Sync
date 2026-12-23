@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.2 (2026-12-23)
+
+- Playlist sync now checks Apple Music even when all songs are already in your library and the Navidrome order is unchanged.
+- If you deleted the linked playlist, the next sync recreates it using the Navidrome name and verified songs. A different playlist with the same name still blocks the import. Select the replacement in Apple Devices if you sync selected playlists.
+- Fixed intermittent failures on back-to-back syncs and stale track counts after removing songs from large playlists.
+
 ## 1.5.1 (2026-12-22)
 
 - Playlist sync now opens Apple Music in a normal window so the Library menu is available. Song-only imports still start minimized.

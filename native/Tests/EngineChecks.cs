@@ -141,8 +141,8 @@ public static class EngineChecks
             Check(busy.Fatal == "Playlist busy" && busy.Result.Success == 2, "Preserve audio confirmations on playlist failure", busy);
             var retryPlaylist = await enabled.RunAsync(Mode.Sync, ct: ct);
             var unchanged = await enabled.RunAsync(Mode.Sync, ct: ct);
-            Check(retryPlaylist.Result.Status == "Success" && unchanged.Result.Status == "Success" && updates == 2 &&
-                Journal.Load(c).ApplePlaylists["playlist"].AppleId == "fixture-id", "Retry even without new audio, then skip unchanged playlists", retryPlaylist);
+            Check(retryPlaylist.Result.Status == "Success" && unchanged.Result.Status == "Success" && updates == 3 &&
+                Journal.Load(c).ApplePlaylists["playlist"].AppleId == "fixture-id", "Retry and check Apple Music even when the source is unchanged", retryPlaylist);
             c.AppleMusic.SyncPlaylist = false;
             c.Navidrome.Password = "a";
             string duplicateReport = await Duplicates.RunAsync(c, null, ct);

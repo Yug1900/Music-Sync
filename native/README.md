@@ -51,7 +51,7 @@ In **Settings → Folders → Apple Music**, enable **Sync the Navidrome playlis
 - Music-Sync uses the Navidrome playlist name, adjusted for Windows file names and limited to 80 characters. The first sync after upgrading renames the linked playlist in place. If another playlist already uses that name, sync stops. Keep personal extras in their own playlist and select both in Apple Devices before pressing **Sync** yourself.
 - Updates follow the order of verified songs, including repeats. Unavailable entries are skipped until verified. If none are available, the existing playlist stays intact. An explicitly empty Navidrome playlist clears its managed entries. Removing an entry keeps the library song.
 - The Windows automation needs an unlocked desktop, idle Apple Music in English, and the regular playlist view. Apple Music can come to the foreground. Import replaces the playback queue and can be audible briefly before Music-Sync pauses it. Large reorders can take several minutes.
-- Music-Sync skips unchanged orders. Avoid editing, renaming or deleting the managed playlist. A failed update can leave a partial playlist. Check **History** and let the next sync retry before syncing your iPod. Turning this option off leaves the playlist and library in place.
+- Each sync checks the playlist in Apple Music. Matching entries need no import. If you delete the playlist, Music-Sync recreates it on the next sync with available songs. Select the replacement in Apple Devices if you sync selected playlists. Avoid renaming the managed playlist. A failed update can leave a partial playlist. Check **History** and let the next sync retry before syncing your iPod. Turning this option off leaves the playlist and library in place.
 
 ## Import recovery
 

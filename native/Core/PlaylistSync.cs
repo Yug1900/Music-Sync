@@ -1,6 +1,4 @@
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 
 namespace MusicSync;
 
@@ -8,10 +6,9 @@ public sealed class PlaylistLink
 {
     public required string Name { get; set; }
     public string AppleId { get; set; } = "";
-    public string VerifiedHash { get; set; } = "";
 }
 
-internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink link, List<Media> tracks, string hash)
+internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink link, List<Media> tracks)
 {
     internal PlaylistLink Link => link;
     internal List<Media> Tracks => tracks;
@@ -58,30 +55,15 @@ internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink 
         }
         if (link.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || string.IsNullOrWhiteSpace(link.Name))
             throw new InvalidDataException("Invalid managed playlist name.");
-        string hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(tracks.Select(m => m.Path))));
         if (link.AppleId == "") link.Name = name;
-        if (link.Name == name && link.VerifiedHash == hash)
-        {
-            report.Diagnostics.Add("Apple Music playlist unchanged.");
-            return null;
-        }
-        // Invalidate the last receipt before any edits, even if a later run reverts to the old order.
-        link.VerifiedHash = "";
-        journal.Save(c);
-        return new(c, journal, link, tracks, hash);
+        // The source can be unchanged even when the Apple Music playlist was deleted.
+        return new(c, journal, link, tracks);
     }
 
     internal void Remember(string appleId)
     {
         link.AppleId = appleId;
         link.Name = Name;
-        journal.Save(config);
-    }
-
-    internal void Complete()
-    {
-        if (string.IsNullOrEmpty(link.AppleId)) throw new InvalidDataException("Apple Music playlist was not identified.");
-        link.VerifiedHash = hash;
         journal.Save(config);
     }
 

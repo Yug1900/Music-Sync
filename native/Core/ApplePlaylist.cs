@@ -28,8 +28,13 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
             CheckDesktop();
             using var current = Process.GetCurrentProcess();
             using var app = Process.GetProcessesByName("AppleMusic").SingleOrDefault(p => p.SessionId == current.SessionId);
-            if (app == null || app.MainWindowHandle == 0) throw new IOException("Apple Music is unavailable.");
-            var window = app.MainWindowHandle;
+            if (app == null) throw new IOException("Apple Music is unavailable.");
+            // MainWindowHandle can point to an untitled flyout after scrolling a playlist.
+            var match = new AndCondition(Is(Element.ProcessIdProperty, app.Id),
+                Is(Element.ClassNameProperty, "WinUIDesktopWin32WindowClass"));
+            var main = Element.RootElement.FindFirst(TreeScope.Children, match)
+                ?? throw new IOException("The Apple Music window is unavailable.");
+            var window = main.Current.NativeWindowHandle;
             bool minimized = IsIconic(window);
             try
             {
@@ -39,7 +44,7 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
                     for (int i = 0; i < 50 && IsIconic(window); i++) Thread.Sleep(100);
                     if (IsIconic(window)) throw new IOException("Could not restore Apple Music.");
                 }
-                new ApplePlaylist(Element.FromHandle(window), plan, ct).Update();
+                new ApplePlaylist(main, plan, ct).Update();
             }
             finally { if (minimized && !app.HasExited) ShowWindowAsync(window, 7); }
         }
@@ -130,6 +135,29 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         if (plan.Link.AppleId == "") plan.Remember(entry.Current.AutomationId);
         Selection(entry).Select();
         Wait(() => Selected() ? main : null, "the selected playlist");
+    }
+
+    void CheckMissingPlaylist(Element all)
+    {
+        if (Id(plan.Link.AppleId) != null) return;
+        // The sidebar can populate late on startup. Cross-check All Playlists before recreating.
+        Selection(all).Select();
+        Wait(() => main.FindFirst(TreeScope.Descendants, new AndCondition(
+            Is(Element.ClassNameProperty, "LandmarkTarget"), Is(Element.NameProperty, "All Playlists"))), "All Playlists");
+        long end = Environment.TickCount64 + 8000;
+        do
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Id(plan.Link.AppleId) != null) return;
+            Thread.Sleep(200);
+        } while (Environment.TickCount64 < end);
+        if (!Selection(all).Current.IsSelected || Id("Sidebar_AllPlaylists") == null ||
+            Sidebar() != null || Sidebar(plan.Name) != null ||
+            main.FindAll(TreeScope.Descendants, Is(Element.ClassNameProperty, "GridViewItem"))
+                .Cast<Element>().Any(e => Title(e).Equals(plan.Link.Name, StringComparison.OrdinalIgnoreCase) ||
+                                          Title(e).Equals(plan.Name, StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Could not confirm the playlist was deleted. Check All Playlists in Apple Music.");
+        plan.Remember("");
     }
 
     static string Tag(Media m, string key) => m.Tags.GetValueOrDefault(key) ?? "";
@@ -308,7 +336,9 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
             throw new IOException("Apple Music must be idle and in English.");
         var playlists = Wait(() => Id("Sidebar_Header_Playlists"), "the Playlists sidebar");
         if (Id("Sidebar_AllPlaylists") == null) Expand(playlists);
-        Wait(() => Id("Sidebar_AllPlaylists"), "the expanded Playlists sidebar");
+        var all = Wait(() => Id("Sidebar_AllPlaylists"), "the expanded Playlists sidebar");
+        if (plan.Link.AppleId != "") CheckMissingPlaylist(all);
+        if (plan.Link.AppleId == "" && plan.Tracks.Count == 0) return;
         int next = 0;
         if (plan.Link.AppleId != "")
         {
@@ -331,6 +361,15 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
             {
                 ct.ThrowIfCancellationRequested();
                 Remove(row);
+            }
+            if (remove.Count != 0)
+            {
+                // Large playlists can keep showing removed rows until the view is reopened.
+                if (!Selected()) throw new IOException("Playlist selection changed.");
+                Selection(all).Select();
+                Wait(() => Selection(all).Current.IsSelected && Id("ContainerDetailHeaderLockupRegularContent") == null
+                    ? all : null, "All Playlists");
+                SelectPlaylist();
             }
         }
         else if (Sidebar() != null) throw new IOException($"Another Apple Music playlist already uses the name “{plan.Name}”.");

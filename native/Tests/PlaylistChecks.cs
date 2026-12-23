@@ -22,9 +22,13 @@ static class PlaylistChecks
         if (upgrade.Name != snapshot.Name || upgrade.Link.AppleId != "fixture-id" || upgrade.Name == upgrade.Link.Name)
             throw new Exception("Existing playlists must migrate even when the song order is unchanged.");
         upgrade.Remember(upgrade.Link.AppleId);
-        upgrade.Complete();
-        if (Journal.Load(c).ApplePlaylists[snapshot.PlaylistId].Name != snapshot.Name ||
-            PlaylistSync.Prepare(c, state, files, new()) != null) throw new Exception("Persist the verified title once.");
+        var unchanged = PlaylistSync.Prepare(c, Journal.Load(c), files, new());
+        if (unchanged?.Link.Name != snapshot.Name || unchanged.Link.AppleId != "fixture-id")
+            throw new Exception("Check the saved ID even when the source is unchanged.");
+        unchanged.Remember("");
+        unchanged.Remember("replacement-id");
+        if (Journal.Load(c).ApplePlaylists[snapshot.PlaylistId].AppleId != "replacement-id")
+            throw new Exception("Persist the replacement playlist ID after deletion.");
         var first = state.Tracks["existing"];
         var second = state.Tracks["new"];
         var missing = new Track { Id = "missing" };
@@ -34,7 +38,6 @@ static class PlaylistChecks
         var partial = PlaylistSync.Prepare(c, state, files, report)!;
         if (partial.Tracks.Count != 499 || !report.Counts.Warnings.Any(w => w.Contains("Skipped 1")))
             throw new Exception("Available occurrences must be preserved when one track is unavailable.");
-        partial.Complete();
 
         var late = state.Tracks[missing.Id];
         late.Confirm(files[1], "Fixture");
@@ -47,7 +50,6 @@ static class PlaylistChecks
         var file = reordered.WriteBatch(reordered.Tracks);
         if (!File.ReadAllLines(file).SequenceEqual(["#EXTM3U", second.Destination, first.Destination, second.Destination]) ||
             !Paths.Within(file, c.Paths.Workspace)) throw new Exception("The M3U8 must follow the snapshot, including repeats.");
-        reordered.Complete();
         first.Excluded = true;
         snapshot.Entries = [first.Track];
         if (PlaylistSync.Prepare(c, state, files, report) != null) throw new Exception("Never clear a playlist on total match failure.");
