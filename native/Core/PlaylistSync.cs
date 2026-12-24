@@ -6,6 +6,7 @@ public sealed class PlaylistLink
 {
     public required string Name { get; set; }
     public string AppleId { get; set; } = "";
+    public PlaylistLink? Replacement { get; set; }
 }
 
 public sealed class PlaylistSync(Config config, Journal journal, PlaylistLink link, List<Media> tracks, string name)
@@ -13,6 +14,7 @@ public sealed class PlaylistSync(Config config, Journal journal, PlaylistLink li
     internal PlaylistLink Link => link;
     internal List<Media> Tracks => tracks;
     internal string Name { get; } = name;
+    internal bool Complete { get; private init; } = true;
 
     public static string DisplayName(string source)
     {
@@ -56,7 +58,23 @@ public sealed class PlaylistSync(Config config, Journal journal, PlaylistLink li
             throw new InvalidDataException("Invalid managed playlist name.");
         if (link.AppleId == "") link.Name = name;
         // The source can be unchanged even when the Apple Music playlist was deleted.
-        return new(c, journal, link, tracks, name);
+        return new(c, journal, link, tracks, name) { Complete = missing == 0 };
+    }
+
+    internal PlaylistSync Replacement(List<Media> ordered)
+    {
+        var temporary = link.Replacement ??= new() { Name = $"Music-Sync rebuild {Guid.NewGuid():N}" };
+        return new(config, journal, temporary, ordered, DisplayName(temporary.Name));
+    }
+
+    internal void AdoptReplacement()
+    {
+        if (link.Replacement is not { AppleId.Length: > 0 } replacement || replacement.AppleId == link.AppleId)
+            throw new InvalidDataException("Could not identify a separate replacement playlist.");
+        link.Name = replacement.Name;
+        link.AppleId = replacement.AppleId;
+        link.Replacement = null;
+        journal.Save(config);
     }
 
     internal void Remember(string appleId)

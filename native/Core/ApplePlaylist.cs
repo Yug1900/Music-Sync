@@ -157,7 +157,9 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
                 .Cast<Element>().Any(e => Title(e).Equals(plan.Link.Name, StringComparison.OrdinalIgnoreCase) ||
                                           Title(e).Equals(plan.Name, StringComparison.OrdinalIgnoreCase)))
             throw new IOException("Could not confirm the playlist was deleted. Check All Playlists in Apple Music.");
-        plan.Remember("");
+        if (plan.Link.Replacement is { AppleId.Length: > 0 } replacement && Id(replacement.AppleId) != null)
+            plan.AdoptReplacement();
+        else plan.Remember("");
     }
 
     static string Tag(Media m, string key) => m.Tags.GetValueOrDefault(key) ?? "";
@@ -170,6 +172,33 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         return end > 6 && int.TryParse(row.AsSpan(6, end - 6), out int number) &&
             (!int.TryParse(Tag(m, "track").Split('/')[0], out int tag) || tag == number) &&
             row.AsSpan(end + 1).StartsWith(expected + " ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal sealed record Changes(List<Media> Keep, List<Media> Add, List<int> Remove)
+    {
+        internal bool Rebuild => Remove.Count >= 10;
+    }
+
+    internal static Changes Compare(IEnumerable<string> rows, List<Media> tracks, bool complete = true)
+    {
+        // Consume each occurrence once, regardless of how either app sorted the playlist.
+        var changes = new Changes([], [.. tracks], []);
+        int index = 0;
+        foreach (string row in rows)
+        {
+            if (!Loaded(row)) throw new IOException("Could not read the Apple Music playlist.");
+            int match = changes.Add.FindIndex(m => Matches(row, m));
+            if (match < 0) changes.Remove.Add(index);
+            else
+            {
+                changes.Keep.Add(changes.Add[match]);
+                changes.Add.RemoveAt(match);
+            }
+            index++;
+        }
+        if (changes.Remove.Count > 0 && !complete)
+            throw new IOException("Keeping the existing playlist until all source entries are verified.");
+        return changes;
     }
 
     List<Element> Rows()
@@ -224,13 +253,13 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         Click(Wait(() => row.FindFirst(TreeScope.Descendants, Named(ControlType.Button, "More")), "track actions"));
     }
 
-    void Remove(Element row)
+    void Remove(Element row, string expected)
     {
         CheckDesktop();
         if (!Selected()) throw new IOException("Playlist selection changed.");
         More(row);
         var remove = Wait(() => Menu("Remove from Playlist"), "Remove from Playlist");
-        if (!Selected()) throw new IOException("Playlist selection changed.");
+        if (!Selected() || row.Current.Name != expected) throw new IOException("Playlist selection changed.");
         Click(remove);
         var prompt = Wait(() => Id("AskUserExplanation"), "the playlist removal prompt");
         if (prompt.Current.Name != "Are you sure you want to remove this item from this playlist?" ||
@@ -240,13 +269,79 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         Wait(() => Id("AskUserExplanation") == null ? main : null, "playlist removal");
     }
 
-    void Repeat(int position, Media media)
+    const string DeletePrompt = "Are you sure you want to delete this playlist from your library?";
+
+    Changes ReadChanges(out List<Element> rows, out List<string> names)
+    {
+        var items = Rows();
+        rows = items;
+        names = items.Select((_, i) => RowName(items, i)).ToList();
+        if (!Selected()) throw new IOException("Playlist selection changed.");
+        return Compare(names, plan.Tracks, plan.Complete);
+    }
+
+    void Rebuild(List<Media> ordered)
+    {
+        if (ordered.Count > 0)
+        {
+            var temporary = plan.Replacement(ordered);
+            var replacement = new ApplePlaylist(main, temporary, ct);
+            if (replacement.Sidebar() == null)
+            {
+                temporary.Remember("");
+                replacement.Append([], ordered);
+            }
+            else
+            {
+                replacement.SelectPlaylist();
+                var pending = replacement.ReadChanges(out _, out _);
+                if (pending.Remove.Count > 0)
+                    throw new IOException($"The temporary playlist “{temporary.Name}” is out of date. Remove it and retry.");
+                replacement.Append(pending.Keep, pending.Add);
+            }
+            replacement.Verify();
+            SelectPlaylist();
+        }
+
+        CheckDesktop();
+        bool SafeToDelete() => Selected() && (ordered.Count == 0 ||
+            plan.Link.Replacement is { AppleId.Length: > 0 } staged && staged.AppleId != plan.Link.AppleId &&
+            Id(staged.AppleId) is { } item && Title(item) == staged.Name);
+        if (!SafeToDelete() || Id("ContainerDetailHeaderLockupRegularContent") is not { } header ||
+            Id("PrimaryButton") != null || main.FindFirst(TreeScope.Descendants, Is(Element.ClassNameProperty, "MenuFlyout")) != null)
+            throw new IOException("Playlist selection changed.");
+        Click(Wait(() => header.FindFirst(TreeScope.Descendants, Named(ControlType.Button, "More")), "playlist actions"));
+        var delete = Wait(() => Menu("Delete from Library"), "the playlist delete action");
+        if (!SafeToDelete()) throw new IOException("Playlist selection changed.");
+        Click(delete);
+        var confirm = Wait(() => Id("PrimaryButton"), "the playlist deletion prompt");
+        if (confirm.Current.Name != "Delete" || !SafeToDelete() ||
+            (Id("AskUserExplanation")?.Current.Name != DeletePrompt &&
+             main.FindFirst(TreeScope.Descendants, Named(ControlType.Window, DeletePrompt)) == null))
+            throw new IOException("Unexpected playlist deletion prompt.");
+        Click(confirm);
+        Wait(() => Id("PrimaryButton") == null && Id(plan.Link.AppleId) == null && Sidebar() == null ? main : null,
+            "deletion of the old playlist");
+        if (ordered.Count == 0)
+        {
+            plan.Link.Replacement = null;
+            plan.Remember("");
+            return;
+        }
+        plan.AdoptReplacement();
+        SelectPlaylist();
+        Rename();
+        Verify();
+    }
+
+    void Repeat(Media media)
     {
         CheckDesktop();
         var rows = Rows();
-        if (!Selected() || position >= rows.Count || !Matches(RowName(rows, position), media))
+        var existing = rows.Where((_, i) => Matches(RowName(rows, i), media)).FirstOrDefault();
+        if (existing == null || !Selected())
             throw new IOException("Could not identify the repeated song.");
-        More(rows[position]);
+        More(existing);
         Click(Wait(() => Menu("Show Album in Library"), "Show Album in Library"));
         Wait(() => Id("ContainerDetailHeaderLockupRegularContent") is { } header &&
             header.Current.Name.StartsWith(Tag(media, "album") + " ", StringComparison.OrdinalIgnoreCase) ? header : null, "the song album");
@@ -318,14 +413,10 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
                 detail = $"Expected {plan.Tracks.Count} entries, found {rows.Count}.";
                 return null;
             }
-            for (int i = 0; i < rows.Count; i++)
-            {
-                if (Matches(RowName(rows, i), plan.Tracks[i])) continue;
-                detail = $"The first differing entry was at position {i + 1}.";
-                return null;
-            }
-            return Selected() ? main : null;
-        }, "the final playlist order and count", 30, () => detail);
+            var changes = Compare(rows.Select((_, i) => RowName(rows, i)), plan.Tracks);
+            detail = $"{changes.Add.Count} expected entries are missing.";
+            return changes.Add.Count == 0 && Selected() ? main : null;
+        }, "the final playlist songs and count", 30, () => detail);
     }
 
     void Update()
@@ -339,7 +430,6 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         var all = Wait(() => Id("Sidebar_AllPlaylists"), "the expanded Playlists sidebar");
         if (plan.Link.AppleId != "") CheckMissingPlaylist(all);
         if (plan.Link.AppleId == "" && plan.Tracks.Count == 0) return;
-        int next = 0;
         if (plan.Link.AppleId != "")
         {
             // Recover if the previous run stopped after Done but before saving the new title.
@@ -347,22 +437,31 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
                 plan.Remember(renamed.Current.AutomationId);
             SelectPlaylist();
             if (plan.Link.Name != plan.Name) Rename();
-            var rows = Rows();
-            List<Element> remove = [];
-            for (int i = 0; i < rows.Count; i++)
+            var changes = ReadChanges(out var rows, out var names);
+            if (changes.Remove.Count == 0 && changes.Add.Count == 0) return;
+            if (changes.Rebuild)
             {
-                string name = RowName(rows, i);
-                if (next < plan.Tracks.Count && Matches(name, plan.Tracks[next])) next++;
-                else remove.Add(rows[i]);
+                Rebuild([.. changes.Keep, .. changes.Add]);
+                return;
             }
-            if (remove.Count == 0 && next == plan.Tracks.Count && Selected()) return;
-            // Keep the longest prefix already present in order. Removing a row never removes a library file.
-            foreach (var row in remove.AsEnumerable().Reverse())
+            if (changes.Add.Count > 0)
+            {
+                Append(changes.Keep, changes.Add);
+                if (changes.Remove.Count > 0)
+                {
+                    // Do not remove anything until Apple Music shows all requested songs.
+                    int expected = changes.Remove.Count;
+                    changes = ReadChanges(out rows, out names);
+                    if (changes.Add.Count != 0 || changes.Remove.Count != expected)
+                        throw new IOException("Could not verify the additions. No entries were removed.");
+                }
+            }
+            foreach (int i in changes.Remove.AsEnumerable().Reverse())
             {
                 ct.ThrowIfCancellationRequested();
-                Remove(row);
+                Remove(rows[i], names[i]);
             }
-            if (remove.Count != 0)
+            if (changes.Remove.Count != 0)
             {
                 // Large playlists can keep showing removed rows until the view is reopened.
                 if (!Selected()) throw new IOException("Playlist selection changed.");
@@ -372,22 +471,29 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
                 SelectPlaylist();
             }
         }
-        else if (Sidebar() != null) throw new IOException($"Another Apple Music playlist already uses the name “{plan.Name}”.");
+        else
+        {
+            if (Sidebar() != null) throw new IOException($"Another Apple Music playlist already uses the name “{plan.Name}”.");
+            Append([], plan.Tracks);
+        }
+        Verify();
+    }
 
-        var seen = new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < next; i++) seen.TryAdd(plan.Tracks[i].Path, i);
-        while (next < plan.Tracks.Count)
+    void Append(List<Media> kept, List<Media> tracks)
+    {
+        var seen = kept.Select(m => m.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int next = 0;
+        while (next < tracks.Count)
         {
             ct.ThrowIfCancellationRequested();
-            if (seen.TryGetValue(plan.Tracks[next].Path, out int position))
+            if (seen.Contains(tracks[next].Path))
             {
-                Repeat(position, plan.Tracks[next++]);
+                Repeat(tracks[next++]);
                 continue;
             }
             int start = next;
-            while (next < plan.Tracks.Count && seen.TryAdd(plan.Tracks[next].Path, next)) next++;
-            Import(plan.Tracks.GetRange(start, next - start));
+            while (next < tracks.Count && seen.Add(tracks[next].Path)) next++;
+            Import(tracks.GetRange(start, next - start));
         }
-        Verify();
     }
 }

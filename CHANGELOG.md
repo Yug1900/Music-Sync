@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.1 (2026-12-24)
+
+- Changing the order in Navidrome no longer removes and re-adds songs. Sync keeps the Apple Music order, appends missing songs and accounts for repeated tracks.
+- For small updates, sync checks that additions arrived before removing entries. It skips removals if any source songs are unverified.
+- When 10 or more entries need removal, sync rebuilds the playlist in one operation. It verifies the replacement before deleting the old playlist. Library songs stay in place. If you sync selected playlists in Apple Devices, select the replacement there.
+
 ## 1.6.0 (2026-12-23)
 
 - Choose multiple Navidrome playlists in Sources. Each playlist can maintain its own Apple Music playlist with an optional custom name.
