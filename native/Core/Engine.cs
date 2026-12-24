@@ -39,6 +39,13 @@ public sealed class RunReport
     }
     public Counters Counts { get; set; } = new();
     public List<string> Diagnostics { get; set; } = [];
+    internal bool Partial { get; set; }
+    public void SourceIssue(string message)
+    {
+        Partial = true;
+        Counts.Warnings.Add(message);
+    }
+
     public string Describe() => Fatal != "" ? Fatal : $"{Result.Success} of {Result.Total} verified   ·   {Result.Failed} failed   ·   {Result.NeedsReview} to review   ·   {Result.Pending} pending   ·   {Result.Excluded} excluded";
 
     public static string Redact(Config c, string value)
@@ -51,13 +58,23 @@ public sealed class RunReport
     internal void Save(Config c, Journal state, Mode mode)
     {
         Result = Summary.Calculate(state, mode, Fatal);
+        if (Partial && Fatal == "" && Result.Failed == 0) Result = Result with { Status = "Needs attention" };
         NextAction = Fatal != "" ? "Resolve the error, then try again." :
             mode == Mode.Preview ? $"{Counts.Selected} ready for import. No audio or journal was changed." :
+            Partial ? "Check Sources and Review. Available sources were processed. Retry on the next sync." :
             Result.Status == "Success" ? "Check your device capacity and selection in Apple Devices before syncing manually." :
             "Open Review for pending handoffs, failures and uncertain matches.";
+        var membership = state.Membership();
+        foreach (var source in state.Snapshots)
+        {
+            var ids = source.Entries.Select(t => t.Id).Distinct().ToList();
+            string detail = source.Unavailable ? "Unavailable · last selection retained" :
+                $"{ids.Count(id => state.Tracks.TryGetValue(id, out var song) && song.Stage == "Confirmed")} of {ids.Count} verified · {source.Entries.Count} entries";
+            Diagnostics.Add(Redact(c, $"{source.Name} — {detail}"));
+        }
         var tracks = state.Tracks.Values.Where(r => r.Stage != "Confirmed" || r.Excluded).Select(r =>
             new { Id = Redact(c,r.Track.Id), Artist = Redact(c,r.Track.Artist), Title = Redact(c,r.Track.Title), r.Stage, r.Excluded,
-                Reason = Redact(c,r.Reason), SourcePath = Redact(c,r.Source), Import = Redact(c,r.Import), Candidates = r.Candidates.Select(path => Redact(c,path)) }).ToList();
+                Sources = Redact(c, membership.GetValueOrDefault(r.Track.Id, "")), Reason = Redact(c,r.Reason), SourcePath = Redact(c,r.Source), Import = Redact(c,r.Import), Candidates = r.Candidates.Select(path => Redact(c,path)) }).ToList();
         var folder = Directory.CreateDirectory(c.Paths.Reports);
         string file = Path.Combine(folder.FullName, $"MusicSync-{Utc:yyyyMMddTHHmmssfff}-{Guid.NewGuid().ToString("N")[..8]}");
         Counts.Warnings = Counts.Warnings.Select(s => Redact(c,s)).ToList();
@@ -69,6 +86,7 @@ public sealed class RunReport
         foreach (var t in tracks)
         {
             lines.Add($"[{(t.Excluded ? "Excluded" : t.Stage)}] {t.Artist} — {t.Title}   {t.Reason}");
+            if (t.Sources != "") lines.Add(t.Sources);
             if (t.Import != "") lines.Add(t.Import);
             lines.AddRange(t.Candidates);
         }
@@ -127,19 +145,40 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
         c.Validate();
         using var guard = mode == Mode.Preview ? null : Journal.Lock(c);
         var journal = Journal.Load(c);
-        var report = new RunReport { Command = mode == Mode.Preview ? "DryRun" : mode.ToString(), Playlist = c.PlaylistName };
+        var report = new RunReport { Command = mode == Mode.Preview ? "DryRun" : mode.ToString(), Playlist = c.SourceSummary };
         var match = new Matching(c);
         bool proven = journal.CopyBehaviorValidated;
         try
         {
-            progress?.Report(new("Reading playlist"));
-            Snapshot snapshot = await Navidrome.FetchAsync(c, ct);
+            progress?.Report(new("Reading sources"));
+            var sources = await Navidrome.ReadSourcesAsync(c, journal, report, ct);
             using var tracker = mode == Mode.Sync ? new MediaChangeTracker(c.AppleMusic.MediaFolder) : null;
             var index = await Audio.ScanAsync(c, progress, ct);
-            report.Diagnostics.Add($"{index.Count} managed files scanned. {snapshot.Entries.Count} playlist entries.");
-            progress?.Report(new("Matching playlist"));
-            report.Counts.ImportsConfirmed = match.Reconcile(journal, snapshot, index);
-
+            journal.Snapshots = sources;
+            report.Diagnostics.Add($"{index.Count} managed files scanned. {journal.ActiveTracks().Count()} distinct songs selected.");
+            progress?.Report(new("Matching songs"));
+            report.Counts.ImportsConfirmed = match.Reconcile(journal, index);
+            var mirrors = new List<Snapshot>();
+            foreach (var source in sources.Where(s => !s.Unavailable && s.AppleName != null))
+            {
+                try { source.AppleName = PlaylistSync.DisplayName(source.AppleName!); }
+                catch (InvalidDataException ex)
+                {
+                    source.Issue = ex.Message;
+                    report.SourceIssue($"{source.Name} — {ex.Message}");
+                    continue;
+                }
+                mirrors.Add(source);
+            }
+            foreach (var group in mirrors.GroupBy(s => s.AppleName, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).ToList())
+            {
+                report.SourceIssue($"Multiple playlists use “{group.Key}”. Choose distinct Apple Music names in Sources.");
+                foreach (var conflict in group)
+                {
+                    conflict.Issue = "Choose a distinct Apple Music name.";
+                    mirrors.Remove(conflict);
+                }
+            }
 
             var selected = new List<Song>();
             var eligible = journal.Current().Where(r => r.Eligible).ToList();
@@ -175,11 +214,12 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
             report.Counts.Selected = selected.Count;
             if (mode == Mode.Preview) return report;
 
+            var library = Library.Load(c);
+            library.Refresh(c, journal, index, ct);
             journal.Save(c);
             if (mode == Mode.Reconcile) return report;
             Imports.Cleanup(c, journal, report.Counts.Warnings);
-            bool syncPlaylist = mode == Mode.Sync && c.AppleMusic.SyncPlaylist;
-            if (selected.Count == 0 && !syncPlaylist) return report;
+            if (selected.Count == 0 && mirrors.Count == 0) return report;
             if (!c.AppleMusic.CopySettingConfirmed)
             {
                 report.Counts.Warnings.Add("Enable copying in Apple Music, then confirm it in Settings.");
@@ -192,8 +232,10 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
                     report.Counts.Warnings.Add("Open Music-Sync to review and approve the first import.");
                     return report;
                 }
-                var first = new RunReport { Command = "DryRun", Playlist = c.PlaylistName };
+                var first = new RunReport { Command = "DryRun", Playlist = c.SourceSummary };
                 first.Counts.Selected = selected.Count;
+                first.Counts.Warnings.AddRange(report.Counts.Warnings);
+                first.Partial = report.Partial;
                 first.Save(c, journal, Mode.Preview);
                 if (!approve(first.Result, selected.Count))
                 {
@@ -218,9 +260,10 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
                 var submitted = ready.Where(r => r.Stage == "Submitted").ToList();
                 index = await WaitForImportsAsync(submitted, index, tracker!, match, verifyNow, ct);
                 progress?.Report(new("Verifying imports", 0, report.Counts.Submitted, "imports verified"));
-                int verified = match.Reconcile(journal, snapshot, index);
+                int verified = match.Reconcile(journal, index);
                 report.Counts.ImportsConfirmed += verified;
                 journal.Save(c);
+                library.Refresh(c, journal, index, ct);
                 progress?.Report(new("Verifying imports", submitted.Count(s => s.Stage == "Confirmed"), report.Counts.Submitted, "imports verified"));
                 Imports.Cleanup(c, journal, report.Counts.Warnings);
             }
@@ -228,20 +271,34 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
             try
             {
                 if (ready.Count > 0) await SubmitAsync();
-                if (syncPlaylist)
+                if (mirrors.Count > 0)
                 {
-                    var plan = PlaylistSync.Prepare(c, journal, index, report);
-                    if (plan != null)
+                    var files = index.ToDictionary(m => m.Path, StringComparer.OrdinalIgnoreCase);
+                    bool started = ready.Count > 0;
+                    foreach (var source in mirrors)
                     {
-                        progress?.Report(new("Updating Apple Music playlist"));
-                        if (ready.Count == 0) launched = await Imports.StartAsync(c, ct);
-                        await UpdatePlaylist(plan, ct);
-                        if (plan.Tracks.Count > 0 && plan.Link.AppleId == "")
-                            throw new InvalidDataException("Apple Music playlist was not identified.");
-                        report.Diagnostics.Add($"Verified Apple Music playlist with {plan.Tracks.Count} entries.");
+                        ct.ThrowIfCancellationRequested();
+                        try
+                        {
+                            var plan = PlaylistSync.Prepare(c, journal, source, files, report);
+                            if (plan == null) continue;
+                            progress?.Report(new("Updating Apple Music playlist", Detail: plan.Name));
+                            if (!started) launched = await Imports.StartAsync(c, ct);
+                            started = true;
+                            await UpdatePlaylist(plan, ct);
+                            if (plan.Tracks.Count > 0 && plan.Link.AppleId == "")
+                                throw new InvalidDataException("Apple Music playlist was not identified.");
+                            report.Diagnostics.Add(RunReport.Redact(c, $"Verified {plan.Name} with {plan.Tracks.Count} entries."));
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            source.Issue = RunReport.Redact(c, ex.Message);
+                            report.SourceIssue($"{source.Name} — {ex.Message}");
+                            journal.Save(c);
+                        }
                     }
                 }
-                if (launched != null && !ct.IsCancellationRequested && Summary.Calculate(journal, mode, report.Fatal).Status == "Success")
+                if (!report.Partial && launched != null && !ct.IsCancellationRequested && Summary.Calculate(journal, mode, report.Fatal).Status == "Success")
                     Imports.Close(launched, report.Counts.Warnings);
             }
             finally { launched?.Dispose(); }

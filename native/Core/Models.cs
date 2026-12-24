@@ -38,6 +38,11 @@ public sealed class Snapshot
 {
     public string PlaylistId { get; set; } = "";
     public string Name { get; set; } = "";
+    public string LegacyName { get; set; } = "";
+    [JsonIgnore] public string? AppleName { get; set; }
+    public bool Unavailable { get; set; }
+    public string Issue { get; set; } = "";
+    public List<string> UnavailableSongs { get; set; } = [];
     public string CapturedUtc { get; set; } = DateTime.UtcNow.ToString("O");
     public string ServerVersion { get; set; } = "";
     public string ApiVersion { get; set; } = "";

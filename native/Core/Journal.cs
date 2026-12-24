@@ -54,13 +54,22 @@ public sealed class Journal
     public required string ImportRoot { get; set; }
     public bool CopyBehaviorValidated { get; set; }
     public required Dictionary<string,Song> Tracks { get; set; }
+    public List<Snapshot> Snapshots { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Snapshot? LastSnapshot { get; set; }
+    private bool migrating;
     public Dictionary<string, PlaylistLink> ApplePlaylists { get; set; } = [];
     public bool Reconciled { get; set; }
     [JsonExtensionData] public Dictionary<string,JsonElement>? Extra { get; set; }
 
-    public IEnumerable<Song> Current() =>
-        (LastSnapshot?.Entries ?? []).Select(t => t.Id).Distinct().Select(id => Tracks[id]);
+    internal IEnumerable<Track> ActiveTracks() => Snapshots.Where(s => !s.Unavailable)
+        .SelectMany(s => s.Entries).DistinctBy(t => t.Id);
+
+    public IEnumerable<Song> Current() => ActiveTracks().Select(t => Tracks[t.Id]);
+
+    public Dictionary<string,string> Membership() => Snapshots
+        .SelectMany(s => s.Entries.Select(t => (t.Id, Name: s.Unavailable ? s.Name + " (unavailable)" : s.Name)))
+        .GroupBy(x => x.Id).ToDictionary(g => g.Key, g => string.Join(", ", g.Select(x => x.Name).Distinct()));
 
     internal static IDisposable Lock(Config c)
     {
@@ -86,15 +95,23 @@ public sealed class Journal
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            if (File.Exists(path + ".bak")) throw new InvalidDataException("The sync journal is missing. Restore its verified backup before continuing.");
-            return new() { Server = server, SchemaVersion = 1, Tracks = [], MediaRoot = c.AppleMusic.MediaFolder, ImportRoot = c.AppleMusic.ImportFolder };
+            if (File.Exists(path + ".bak") || File.Exists(path + ".v1.bak")) throw new InvalidDataException("The sync journal is missing. Restore its verified backup before continuing.");
+            return new() { Server = server, SchemaVersion = 2, Tracks = [], MediaRoot = c.AppleMusic.MediaFolder, ImportRoot = c.AppleMusic.ImportFolder };
         }
         catch (JsonException e) { throw new InvalidDataException("Cannot read the sync journal. Restore a verified backup.", e); }
-        if (journal?.SchemaVersion != 1 || journal.Server != server ||
+        if (journal?.SchemaVersion is not (1 or 2) || journal.Server != server ||
             !StringComparer.OrdinalIgnoreCase.Equals(journal.MediaRoot, c.AppleMusic.MediaFolder) ||
             !StringComparer.OrdinalIgnoreCase.Equals(journal.ImportRoot, c.AppleMusic.ImportFolder))
             throw new InvalidDataException("The sync journal belongs to another server, media folder or version. Check Settings before continuing.");
-        if (journal.Tracks is null || journal.LastSnapshot?.Entries?.Any(t => t == null || string.IsNullOrEmpty(t.Id) || !journal.Tracks.ContainsKey(t.Id)) == true ||
+        if (journal.SchemaVersion == 1)
+        {
+            journal.Snapshots = journal.LastSnapshot == null ? [] : [journal.LastSnapshot];
+            journal.LastSnapshot = null;
+            journal.SchemaVersion = 2;
+            journal.migrating = true;
+        }
+        if (journal.Tracks is null || journal.Snapshots == null || journal.ApplePlaylists == null ||
+            journal.Snapshots.Any(s => s?.Entries == null || s.Entries.Any(t => t == null || string.IsNullOrEmpty(t.Id) || !journal.Tracks.ContainsKey(t.Id))) ||
             journal.Tracks.Any(pair => string.IsNullOrEmpty(pair.Key) || pair.Value?.Track?.Id != pair.Key ||
             pair.Value.Candidates is null || pair.Value.Stage is not ("Confirmed" or "Review" or "Ambiguous" or "Unresolved" or
                 "Eligible" or "Failed" or "CopyInProgress" or "CopyComplete" or "TranscodeInProgress" or "TranscodeComplete" or "Submitted" or "SubmissionInProgress") ||
@@ -105,22 +122,27 @@ public sealed class Journal
 
     internal void Save(Config c)
     {
-        string path = c.Paths.StateFile;
+        Write(c.Paths.StateFile, this, migrating ? ".v1.bak" : ".bak");
+        migrating = false;
+    }
+
+    internal static void Write<T>(string path, T data, string suffix = ".bak")
+    {
         Paths.Safe(path);
-        Paths.Safe(path + ".bak");
+        Paths.Safe(path + suffix);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var stream = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(stream, this);
+                JsonSerializer.Serialize(stream, data);
                 stream.Flush(true);
             }
             if (!File.Exists(path)) { File.Move(temp, path); return; }
             for (int i = 0; ; i++)
             {
-                try { File.Replace(temp, path, path + ".bak", true); return; }
+                try { File.Replace(temp, path, path + suffix, true); return; }
                 catch (IOException ex) when (i < 20 && (ex.HResult & 0xffff) is 32 or 33 or 1175) { Thread.Sleep(100); }
             }
         }

@@ -76,6 +76,13 @@ public static class ConfigChecks
             var download = Config.Load(path).Expanded();
             Check(download.AppleMusic.SyncPlaylist && download.Source.DownloadFromNavidrome && download.Source.Root == partial.Source.Root &&
                 download.Source.ApiPathPrefix == partial.Source.ApiPathPrefix, "Download mode preserves SMB settings");
+            partial = partial.SaveSources(path, [new("road", "Road/Trip", true, "Trip"), new("work", "Workout")],
+                [new() { Id = "song", Title = "Test" }]);
+            var updated = Config.Load(path);
+            Check(updated.Playlists.SequenceEqual(partial.Playlists) && updated.IndividualSongs.Single().Id == "song" &&
+                File.ReadAllText(path + ".v1.bak").Contains("Partial setup"), "Source settings and pre-upgrade backup survive restart");
+            updated.IndividualSongs.Add(new() { Id = "song" });
+            Expect<InvalidDataException>(() => updated.Save(path));
             File.WriteAllText(path, "{\"Navidrome\":{\"AllowHttp\":\"false\"}}");
             Expect<InvalidDataException>(() => Config.Load(path));
         }
@@ -90,15 +97,15 @@ public static class ConfigChecks
         config.Navidrome.Password = "test password %!";
         using var handler = new FixtureServer(config.Navidrome.Username, config.Navidrome.Password);
         using var client = new HttpClient(handler);
-        var snapshot = await Navidrome.FetchAsync(config, client, CancellationToken.None);
+        var snapshot = await Navidrome.FetchAsync(config, new("", config.PlaylistName), client, CancellationToken.None);
         Check(snapshot.Name == "iPod" && snapshot.ServerVersion == "fixture" && snapshot.ApiVersion == "1.16.1" &&
               snapshot.Entries.Count == 1 && snapshot.Entries[0].Id == "song" && snapshot.Entries[0].Number == "3",
             "snapshot preserves exact playlist match and track metadata");
         Check(handler.Salts.Count == 3, "each request has a fresh salt");
-        config.AppleMusic.SyncPlaylist = true;
+        handler.Incomplete = true;
         try
         {
-            await Navidrome.FetchAsync(config, client, CancellationToken.None);
+            await Navidrome.FetchAsync(config, new("", config.PlaylistName), client, CancellationToken.None);
             throw new Exception("Unverified playlist snapshot accepted.");
         }
         catch (InvalidDataException ex) { Check(ex.Message.Contains("song count"), "reject incomplete snapshots"); }
@@ -110,7 +117,7 @@ public static class ConfigChecks
         handler.Redirect = true;
         try
         {
-            await Navidrome.FetchAsync(config, client, CancellationToken.None);
+            await Navidrome.FetchAsync(config, new("", config.PlaylistName), client, CancellationToken.None);
             throw new Exception("Expected redirect rejection.");
         }
         catch (InvalidDataException ex)
@@ -126,6 +133,7 @@ public static class ConfigChecks
     private sealed class FixtureServer(string user, string password) : HttpMessageHandler
     {
         public HashSet<string> Salts { get; } = new();
+        public bool Incomplete { get; set; }
         public bool Redirect { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -146,7 +154,7 @@ public static class ConfigChecks
                 "ping.view" => "\"serverVersion\":\"fixture\",\"version\":\"1.16.1\"",
                 "getPlaylists.view" => "\"playlists\":{\"playlist\":[{\"id\":\"other\",\"name\":\"ipod\"},{\"id\":\"exact + id\",\"name\":\"iPod\"}]}",
                 "getPlaylist.view" when fields["id"] == "exact + id" =>
-                    "\"playlist\":{\"entry\":[{\"id\":\"song\",\"track\":3,\"suffix\":\"FLAC\",\"size\":1234}]}",
+                    "\"serverVersion\":\"fixture\",\"version\":\"1.16.1\",\"playlist\":{\"id\":\"exact + id\",\"songCount\":" + (Incomplete ? 2 : 1) + ",\"entry\":[{\"id\":\"song\",\"track\":3,\"suffix\":\"FLAC\",\"size\":1234}]}",
                 _ => throw new Exception("Unexpected fixture endpoint.")
             };
             return new HttpResponseMessage(HttpStatusCode.OK)

@@ -11,6 +11,7 @@ public sealed class ReviewPage : UserControl
     readonly StackPanel panel = new();
     readonly StackPanel details = new();
     readonly List<Song> queue = [];
+    readonly Dictionary<string,string> membership = [];
     int index;
 
     public ReviewPage(MainWindow window)
@@ -22,8 +23,11 @@ public sealed class ReviewPage : UserControl
         var actions = new WrapPanel { Margin = new Thickness(0,16,0,10) };
         actions.Children.Add(Ui.Action("Check matches again", () => host.Start(Mode.Reconcile)));
         panel.Children.Add(actions);
-        if (config == null) { panel.Children.Add(Ui.Text("Connect your playlist in Settings first.", "Caption")); return; }
+        if (config == null) { panel.Children.Add(Ui.Text("Save your settings first.", "Caption")); return; }
         var journal = Journal.Load(config);
+        membership = journal.Membership();
+        foreach (var source in journal.Snapshots.Where(s => !string.IsNullOrEmpty(s.Issue)))
+            panel.Children.Add(Ui.Text($"{source.Name} — {source.Issue}", "Caption", 6));
         var excluded = journal.Tracks.Values.Where(s => s.Excluded).ToList();
         var current = journal.Current().ToHashSet();
         queue.AddRange(journal.Tracks.Values.Where(s => !s.Excluded && s.Stage != "Confirmed" && (current.Contains(s) || s.HandedOff)));
@@ -82,6 +86,7 @@ public sealed class ReviewPage : UserControl
         if (queue.Count > 1) bar.Children.Add(paging);
         bar.Children.Add(Ui.Text($"{index+1} of {queue.Count}   ·   {r.Stage}", "Caption"));
         details.Children.Add(bar);
+        if (membership.TryGetValue(r.Track.Id, out var names)) details.Children.Add(Ui.Text(names, "Caption"));
         details.Children.Add(Ui.Text(r.Label, "Section", 4));
         details.Children.Add(Ui.Text(string.IsNullOrWhiteSpace(r.Reason) ? "Ready to continue with Sync now." : r.Reason, "Caption", 6));
         if (r.Candidates.Length != 0)

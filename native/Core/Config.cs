@@ -7,6 +7,11 @@ using System.Text.RegularExpressions;
 
 namespace MusicSync;
 
+public sealed record PlaylistSource(string Id, string Name, bool AutoAdd = false, string AppleName = "")
+{
+    [JsonIgnore] public string Target => string.IsNullOrWhiteSpace(AppleName) ? Name : AppleName.Trim();
+}
+
 public sealed class Config
 {
     private static readonly JsonSerializerOptions Json = new()
@@ -18,9 +23,36 @@ public sealed class Config
 
     private string? loadedPath;
     private byte[]? fingerprint;
+    private bool legacySelection;
 
     public NavidromeSettings Navidrome { get; set; } = new();
     public string PlaylistName { get; set; } = "";
+    public List<PlaylistSource> Playlists { get; set; } = [];
+    public List<Track> IndividualSongs { get; set; } = [];
+
+    [JsonIgnore] public bool HasSources => Playlists.Count != 0 || IndividualSongs.Count != 0 || !string.IsNullOrWhiteSpace(PlaylistName);
+    [JsonIgnore] public string SourceSummary => !HasSources ? "Choose music in Sources" :
+        Playlists.Count == 0 && IndividualSongs.Count == 0 ? PlaylistName :
+        $"{Playlists.Count} playlist{(Playlists.Count == 1 ? "" : "s")} · {IndividualSongs.Count} song{(IndividualSongs.Count == 1 ? "" : "s")}";
+
+    public List<PlaylistSource> Selections(Journal journal)
+    {
+        if (Playlists.Count != 0 || string.IsNullOrWhiteSpace(PlaylistName)) return Playlists;
+        var prior = journal.Snapshots.FirstOrDefault(p => p.Name == PlaylistName || p.LegacyName == PlaylistName);
+        return [new(prior?.PlaylistId ?? "", PlaylistName, AppleMusic.SyncPlaylist)];
+    }
+
+    public Config SaveSources(string path, List<PlaylistSource> playlists, List<Track> songs)
+    {
+        var next = (Config)MemberwiseClone();
+        next.PlaylistName = "";
+        next.AppleMusic = AppleMusic with { SyncPlaylist = false };
+        next.Playlists = playlists;
+        next.IndividualSongs = songs;
+        next.Save(path);
+        return next;
+    }
+
     public SourceSettings Source { get; set; } = new();
     public AppleMusicSettings AppleMusic { get; set; } = new();
     public ToolSettings Tools { get; set; } = new();
@@ -67,7 +99,7 @@ public sealed class Config
         public string ApiPathPrefix { get; set; } = "";
     }
 
-    public sealed class AppleMusicSettings
+    public sealed record AppleMusicSettings
     {
         public string ImportFolder { get; set; } = "";
         public string MediaFolder { get; set; } = "";
@@ -135,6 +167,8 @@ public sealed class Config
             if (json.StartsWith("\uFEFF"u8))
                 json = json[3..];
             var config = JsonSerializer.Deserialize<Config>(json, Json) ?? throw new JsonException();
+            config.CheckSelections();
+            config.legacySelection = !string.IsNullOrWhiteSpace(config.PlaylistName);
             config.loadedPath = path;
             config.fingerprint = SHA256.HashData(bytes);
             return config;
@@ -149,6 +183,7 @@ public sealed class Config
     {
         path = ConfigPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        CheckSelections();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(this, Json);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         using var identity = WindowsIdentity.GetCurrent();
@@ -184,7 +219,9 @@ public sealed class Config
             {
                 if (!File.Exists(path) || !SHA256.HashData(ReadProtected(path)).AsSpan().SequenceEqual(fingerprint))
                     throw new IOException("The configuration changed outside this window. Reopen it before saving.");
-                File.Replace(temporary, path, null);
+                string? backup = legacySelection && PlaylistName.Length == 0 ? path + ".v1.bak" : null;
+                if (backup != null) MusicSync.Paths.Safe(backup);
+                File.Replace(temporary, path, backup);
             }
             else
             {
@@ -192,6 +229,7 @@ public sealed class Config
                     throw new IOException("A configuration already exists at this location. Open it before saving.");
                 File.Move(temporary, path);
             }
+            legacySelection = !string.IsNullOrWhiteSpace(PlaylistName);
             loadedPath = path;
             fingerprint = SHA256.HashData(bytes);
         }
@@ -220,6 +258,15 @@ public sealed class Config
         copy.Tools.FFmpeg = Environment.ExpandEnvironmentVariables(Tools.FFmpeg);
         copy.Tools.FFprobe = Environment.ExpandEnvironmentVariables(Tools.FFprobe);
         return copy;
+    }
+
+    private void CheckSelections()
+    {
+        if (Playlists.Any(p => p == null || string.IsNullOrWhiteSpace(p.Id) || string.IsNullOrWhiteSpace(p.Name)) ||
+            Playlists.DistinctBy(p => p.Id).Count() != Playlists.Count ||
+            IndividualSongs.Any(t => t == null || string.IsNullOrWhiteSpace(t.Id)) ||
+            IndividualSongs.DistinctBy(t => t.Id).Count() != IndividualSongs.Count)
+            throw new InvalidDataException("Invalid or duplicate source. Check Sources.");
     }
 
     public void Validate(bool duplicatesOnly = false)
@@ -259,7 +306,7 @@ public sealed class Config
         }
 
         Navidrome.Validate();
-        Require(PlaylistName, "PlaylistName");
+        CheckSelections();
         if (!Source.DownloadFromNavidrome) RequireDirectory(Source.Root, "Source.Root");
         RequireDirectory(AppleMusic.ImportFolder, "AppleMusic.ImportFolder");
         Require(Paths.StateFile, "Paths.StateFile");

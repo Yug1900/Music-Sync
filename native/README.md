@@ -20,11 +20,12 @@ Back up your library and sync state. Start with one small playlist.
 | Where | What to do |
 | --- | --- |
 | **Apple Music → Settings → Files** | Note the Media folder. Enable **Copy files to Media folder when adding to library**. |
-| **Music-Sync → Settings → Server** | Enter the server URL and a dedicated non-admin login. Click **Load playlists** and choose one playlist. |
+| **Music-Sync → Settings → Server** | Enter the server URL and a dedicated non-admin login. Choose **Test connection**. |
 | **Folders** | Under **Download mode**, choose **SMB or local folder** (default) or **Navidrome (Subsonic)**. Use **Find folders** or **Browse** to select the Media folder and its existing automatic import folder. |
 | **Settings** | Confirm Apple Music’s copy setting, select **Check setup**, then save. |
+| **Sources** | Choose **Add playlist** or **Individual Songs → Search Navidrome**. Select one or more songs and choose **Add**. |
 
-Navidrome mode hides the source folder and path prefix. Switch back to SMB to see your saved values. Direct downloads require download permission and a file size for each FLAC in the playlist. **Check setup** reads the start of one FLAC. **Preview** checks playlist metadata only. **Sync now** downloads and validates missing tracks. If large downloads time out, increase **Server → Connection options → Request timeout**.
+Navidrome mode hides the source folder and path prefix. Switch back to SMB to see your saved values. Direct downloads require download permission and a file size for each FLAC. With sources selected, **Check setup** reads the start of one FLAC. **Preview** checks metadata without downloading music. **Sync now** downloads and validates missing tracks. If large downloads time out, increase **Server → Connection options → Request timeout**.
 
 Keep the settings file private. Windows permissions restrict access, but your account can read the password in plain text.
 
@@ -44,11 +45,20 @@ For tag-based paths, Music-Sync looks for one FLAC matching the server byte coun
 3. Select **Sync now**. Type `IMPORT` when prompted. Scheduled runs cannot approve the first import.
 4. Wait for a verified copy in Apple Music’s Media folder. In **Apple Devices**, check space and selections, then press **Sync** manually.
 
+### Sources and Library
+
+- **Add** saves the selection. The next **Sync now** or scheduled run checks all sources together. You can use individual songs without selecting a playlist. They stay selected until removed and never create a separate Apple Music playlist.
+- When several sources share one Navidrome song ID, Music-Sync uses one import record. A matching local song can satisfy every selection. Review uncertain matches before importing. Different IDs for the same recording can still produce duplicates.
+- A failed playlist request leaves its previous membership and Apple Music playlist intact. The other sources continue. See **History** for each source and retry after checking **Sources**. Removing an entry from one playlist keeps it synced while another source includes it.
+- **Library** shows supported files found under the Apple Music Media folder, excluding the automatic import folder. Choose **Refresh library** to check matches without importing. **Unlinked** means no saved Navidrome match. It does not prove who added the song.
+- A complete scan records first and last sightings and marks absent files **Missing**. An incomplete scan leaves the previous history intact. Cloud-only songs, files elsewhere and changes to Apple Music database entries alone are invisible to this scan.
+- Removing the last source for a song stops automatic restoration. The library copy and history remain. Missing songs that are still selected can be imported again after matching and verification checks.
+
 ### Optional playlist sync
 
-In **Settings → Folders → Apple Music**, enable **Sync the Navidrome playlist in Apple Music (experimental)** and save. If your launch target is blank, use **Settings → Advanced → Apple Music startup and verification → Find Apple Music** to let Music-Sync start it. The JSON setting `AppleMusic.SyncPlaylist` defaults to `false`. Both **Sync now** and scheduled syncs can update the playlist. Preview and rechecking matches leave it alone.
+In **Sources → Playlists**, choose **Edit** and enable **Auto-add playlist to Apple Music** for each playlist you want to mirror. New playlists default to library only. If your launch target is blank, use **Settings → Advanced → Apple Music startup and verification → Find Apple Music**. Both manual and scheduled syncs can update playlists. Preview and rechecking matches leave them alone.
 
-- Music-Sync uses the Navidrome playlist name, adjusted for Windows file names and limited to 80 characters. The first sync after upgrading renames the linked playlist in place. If another playlist already uses that name, sync stops. Keep personal extras in their own playlist and select both in Apple Devices before pressing **Sync** yourself.
+- Leave **Apple Music name** blank to follow the Navidrome name or enter a custom name. The app adjusts names for Windows and limits them to 80 characters. A name change updates the existing link. If a name is taken, choose another name in Sources. The conflicting playlist stays untouched. Keep personal extras in their own playlist.
 - Updates follow the order of verified songs, including repeats. Unavailable entries are skipped until verified. If none are available, the existing playlist stays intact. An explicitly empty Navidrome playlist clears its managed entries. Removing an entry keeps the library song.
 - The Windows automation needs an unlocked desktop, idle Apple Music in English, and the regular playlist view. Apple Music can come to the foreground. Import replaces the playback queue and can be audible briefly before Music-Sync pauses it. Large reorders can take several minutes.
 - Each sync checks the playlist in Apple Music. Matching entries need no import. If you delete the playlist, Music-Sync recreates it on the next sync with available songs. Select the replacement in Apple Devices if you sync selected playlists. Avoid renaming the managed playlist. A failed update can leave a partial playlist. Check **History** and let the next sync retry before syncing your iPod. Turning this option off leaves the playlist and library in place.
@@ -68,7 +78,9 @@ Music-Sync leaves Apple Music open for unresolved imports. After success, it clo
 
 ## Scheduling and upgrades
 
-In **Schedule**, choose a local start time and an interval of **1–744 hours**. Save the schedule after your first verified import.
+Upgrades keep your previous playlist, Auto-add choice, library matches, pending imports, exclusions and Apple Music links. If the old name is ambiguous, choose the correct playlist in **Sources**. When upgrading the journal and converting old source settings, Music-Sync keeps the previous files with a `.v1.bak` suffix. Keep these private. Library history uses `.library.json` next to the journal. Keep the same configuration path to retain your schedule.
+
+In **Schedule**, choose one local start time for all sources and an interval of **1–744 hours**. Save the schedule after your first verified import.
 
 - **Close** hides the window in the tray. Hover over the icon for progress.
 - **Quit** ends the tray session. Independent workers continue, and Windows runs scheduled imports while you’re signed in.

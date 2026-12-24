@@ -23,7 +23,9 @@
       </StackPanel>
       <StackPanel Grid.Row="1">
         <Button Style="{StaticResource Nav}" Content="Overview" Tag="&#xE80F;" Click="Navigate"/>
-        <Button Style="{StaticResource Nav}" Content="Review" Tag="&#xE8F1;" Click="Navigate"/>
+        <Button Style="{StaticResource Nav}" Content="Sources" Tag="&#xE93C;" Click="Navigate"/>
+        <Button Style="{StaticResource Nav}" Content="Library" Tag="&#xE8F1;" Click="Navigate"/>
+        <Button Style="{StaticResource Nav}" Content="Review" Tag="&#xE9D5;" Click="Navigate"/>
         <Button Style="{StaticResource Nav}" Content="Schedule" Tag="&#xE787;" Click="Navigate"/>
         <Button Style="{StaticResource Nav}" Content="History" Tag="&#xE81C;" Click="Navigate"/>
       </StackPanel>

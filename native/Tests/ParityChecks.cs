@@ -26,7 +26,7 @@ public static class ParityChecks
             c.Paths.StateFile = Path.Combine(root, "state", "journal.json");
             foreach (string dir in new[] { c.Source.Root, c.AppleMusic.ImportFolder, c.Paths.Workspace, Path.GetDirectoryName(c.Paths.StateFile)! }) Directory.CreateDirectory(dir);
             void Save(Journal j) => j.Save(c);
-            int Reconcile(Journal j, Snapshot s, List<Media> m) => new Matching(c).Reconcile(j, s, m);
+            int Reconcile(Journal j, List<Media> m) => new Matching(c).Reconcile(j, m);
             var track = new Track { Id = "one", Artist = "Artist", Album = "Album", Title = "Song", Path = "01 Song.flac", Duration = 100 };
             var snapshot = new Snapshot { Entries = [track] };
             var journal = Journal.Load(c);
@@ -34,12 +34,12 @@ public static class ParityChecks
             File.WriteAllText(output, "fixture audio");
             string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(output)));
             var song = new Song { Track = track, Stage = "TranscodeComplete", Output = output, OutputHash = hash };
-            journal.Tracks.Add(track.Id, song); journal.LastSnapshot = snapshot;
+            journal.Tracks.Add(track.Id, song); journal.Snapshots = [snapshot];
             string occupied = Path.Combine(c.AppleMusic.ImportFolder, "01 Song.m4a");
             File.WriteAllText(occupied, "existing");
             Check(Imports.Submit(c, journal, song), "Synthetic submission failed.");
             Check(song.Import.EndsWith("01 Song (2).m4a") && File.ReadAllText(occupied) == "existing", "Collision overwrote existing file.");
-            Reconcile(journal, snapshot, []);
+            Reconcile(journal, []);
             Check(song.Stage == "Unresolved" && !song.Eligible && File.Exists(song.Import), "Delayed handoff must remain pending.");
             var reloaded = Journal.Load(c);
             Check(reloaded.Tracks["one"].Stage == "Submitted", "Submitted intent was not durable.");
@@ -52,13 +52,13 @@ public static class ParityChecks
             var matching = new Matching(c);
             Check(matching.CountMatches([song, other], [managedFile]) == 1 && song.Stage == "Unresolved" && !journal.CopyBehaviorValidated,
                 "A partial batch may show a matching hash without committing a confirmation.");
-            Reconcile(journal, snapshot, [managedFile]);
+            Reconcile(journal, [managedFile]);
             Check(song.Stage == "Confirmed" && song.Destination == managed && journal.CopyBehaviorValidated, "Exact hash fallback did not confirm.");
             string second = Path.Combine(c.AppleMusic.MediaFolder, "duplicate.m4a"); File.Copy(output, second);
             song.Stage = "Submitted"; song.Destination = "";
             var duplicate = new Media { Path = second, Size = managedFile.Size, Duration = 5 };
             Check(matching.CountMatches([song], [managedFile, duplicate]) == 0, "Ambiguous copies do not finish the batch.");
-            Reconcile(journal, snapshot, [managedFile, duplicate]);
+            Reconcile(journal, [managedFile, duplicate]);
             Check(song.Stage == "Ambiguous" && song.Candidates.Length == 2, "Identical managed copies must be ambiguous.");
             song.Stage = "Confirmed"; File.WriteAllText(song.Import, "changed");
             var warnings = new List<string>(); Imports.Cleanup(c, journal, warnings);
@@ -68,7 +68,7 @@ public static class ParityChecks
             song.ImportRenameFrom = renamed; song.Import = Path.Combine(c.AppleMusic.ImportFolder, "absent.m4a"); song.Stage = "SubmissionInProgress";
             Imports.RecoverRename(c, song);
             Check(song.Import == renamed && song.ImportRenameFrom is null, "Interrupted rename was not recovered.");
-            File.Delete(renamed); File.WriteAllText(output, "fixture audio"); song.Stage = "Unresolved"; song.Candidates = []; journal.LastSnapshot = snapshot; Save(journal);
+            File.Delete(renamed); File.WriteAllText(output, "fixture audio"); song.Stage = "Unresolved"; song.Candidates = []; journal.Snapshots = [snapshot]; Save(journal);
             Review.Restore(c, "one", "RESTORE");
             Check(Journal.Load(c).Tracks["one"].Stage == "Eligible", "Explicit restore did not make the missing handoff eligible.");
             journal = Journal.Load(c); journal.Tracks["one"].Stage = "Failed"; Save(journal);

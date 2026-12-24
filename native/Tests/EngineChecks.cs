@@ -10,7 +10,7 @@ public static class EngineChecks
     public static async Task Run()
     {
         string root = Path.Combine(Path.GetTempPath(), "music-sync-engine-" + Guid.NewGuid().ToString("N"));
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var ct = deadline.Token;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -88,6 +88,9 @@ public static class EngineChecks
             var managed = Path.Combine(c.AppleMusic.MediaFolder, "consumed.m4a");
             bool asked = false;
             int checks = 0;
+            c.PlaylistName = "";
+            c.Playlists = [new("playlist", "Favorites"), new("workout", "Workout")];
+            c.IndividualSongs = await Navidrome.SearchAsync(c, "New + Track", 0, ct);
             var sync = await engine.RunAsync(Mode.Sync, (summary, selected) =>
             {
                 asked = true;
@@ -115,6 +118,10 @@ public static class EngineChecks
                 !File.Exists(song.Copy) && !File.Exists(song.Output) && File.Exists(source),
                 "Automatic verification retries incomplete files and finishes without Verify now", sync);
 
+            Check(saved.Snapshots.Count == 3 && sync.Result.Total == 2, "First import combines all sources");
+            c.PlaylistName = "iPod fixture";
+            c.Playlists = [];
+            c.IndividualSongs = [];
             var second = await engine.RunAsync(Mode.Sync, ct: ct);
             Check(second.Fatal == "" && second.Result.Success == 2 && second.Counts.Selected == 0 &&
                 second.Counts.Submitted == 0 && File.Exists(managed) &&
@@ -138,7 +145,7 @@ public static class EngineChecks
             await enabled.RunAsync(Mode.Reconcile, ct: ct);
             Check(updates == 0, "Preview and reconciliation never change playlists");
             var busy = await enabled.RunAsync(Mode.Sync, ct: ct);
-            Check(busy.Fatal == "Playlist busy" && busy.Result.Success == 2, "Preserve audio confirmations on playlist failure", busy);
+            Check(busy.Result.Status == "Needs attention" && busy.Counts.Warnings.Any(w => w.Contains("Playlist busy")) && busy.Result.Success == 2, "Preserve audio confirmations on playlist failure", busy);
             var retryPlaylist = await enabled.RunAsync(Mode.Sync, ct: ct);
             var unchanged = await enabled.RunAsync(Mode.Sync, ct: ct);
             Check(retryPlaylist.Result.Status == "Success" && unchanged.Result.Status == "Success" && updates == 3 &&
@@ -183,6 +190,11 @@ public static class EngineChecks
                 "A pending download can be recovered after switching back to a folder");
             File.Copy(pending.Output, managed);
             await engine.RunAsync(Mode.Reconcile, ct: ct);
+            await CheckSources(c, existing, managed, ct);
+            c.Playlists = [];
+            c.IndividualSongs = [];
+            c.PlaylistName = "iPod fixture";
+            await engine.RunAsync(Mode.Reconcile, ct: ct);
             PlaylistChecks.Run(c, [new() { Path = existing }, new() { Path = managed }]);
         }
         finally
@@ -192,6 +204,95 @@ public static class EngineChecks
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
         }
+    }
+
+    static async Task CheckSources(Config c, string existing, string managed, CancellationToken ct)
+    {
+        var found = await Navidrome.SearchAsync(c, "New + Track", 0, ct);
+        Check(found.Single().Id == "new", "Search returns the selected song ID");
+        var state = Journal.Load(c);
+        var former = state.Snapshots.Single();
+        state.SchemaVersion = 1;
+        state.LastSnapshot = former;
+        state.Snapshots = [];
+        state.Save(c);
+        string before = File.ReadAllText(c.Paths.StateFile);
+        await new Engine(c).RunAsync(Mode.Preview, ct: ct);
+        Check(File.ReadAllText(c.Paths.StateFile) == before, "Preview cannot migrate saved state");
+        var migrated = Journal.Load(c);
+        Check(migrated.SchemaVersion == 2 && c.Selections(migrated).Single().Id == "playlist" &&
+            migrated.ApplePlaylists["playlist"].AppleId == "fixture-id" && migrated.CopyBehaviorValidated,
+            "Preserve the previous playlist, link and approval");
+
+        c.PlaylistName = "";
+        c.Playlists = [new("playlist", "Favorites", true), new("workout", "Workout", true, "Training")];
+        c.IndividualSongs = found;
+        var updates = new List<string>();
+        var engine = new Engine(c)
+        {
+            UpdatePlaylist = (plan, _) =>
+            {
+                updates.Add(plan.Name);
+                string[] expected = plan.Name == "Favorites" ? [existing, managed] : [managed, existing, managed];
+                Check(plan.Tracks.Select(f => f.Path).SequenceEqual(expected), "Preserve independent order and repeats");
+                plan.Remember(plan.Link.AppleId == "" ? "second-id" : plan.Link.AppleId);
+                return Task.CompletedTask;
+            }
+        };
+        var both = await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(File.ReadAllText(c.Paths.StateFile + ".v1.bak") == before, "Keep a pre-upgrade journal backup");
+        Check(both.Result.Total == 2 && both.Counts.Submitted == 0 && updates.SequenceEqual(["Favorites", "Training"]) &&
+            Journal.Load(c).Membership()["new"] == "Favorites, Workout, Individual Songs", "One record across three sources", both);
+        c.Playlists[1] = c.Playlists[1] with { AppleName = "" };
+        updates.Clear();
+        await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(updates.SequenceEqual(["Favorites", "Workout"]) && Journal.Load(c).ApplePlaylists["workout"].AppleId == "second-id",
+            "Clearing an override retains its link");
+        c.Playlists[1] = c.Playlists[1] with { AppleName = "FAVORITES" };
+        updates.Clear();
+        var conflict = await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(updates.Count == 0 && conflict.Result.Status == "Needs attention", "Conflicting names leave playlists untouched", conflict);
+
+        c.Playlists = [new("broken", "Offline", true), new("playlist", "Favorites", true)];
+        var prior = Journal.Load(c);
+        prior.Snapshots.Add(new() { Name = "Offline", PlaylistId = "broken", Entries = [prior.Tracks["new"].Track] });
+        prior.Save(c);
+        var partial = await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(partial.Result.Status == "Needs attention" && partial.Fatal == "" && updates.SequenceEqual(["Favorites"]) &&
+            Journal.Load(c).Snapshots.Any(s => s.Unavailable && s.PlaylistId == "broken" && s.Entries.Count == 1),
+            "Partial fetch preserves old membership and syncs healthy sources", partial);
+
+        c.Playlists = [];
+        updates.Clear();
+        var single = await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(single.Result.Success == 1 && single.Counts.Submitted == 0 && updates.Count == 0, "Individual songs alone are library only", single);
+        c.IndividualSongs.Add(new() { Id = "missing", Title = "No longer available" });
+        var unavailable = await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(unavailable.Result.Status == "Needs attention" && unavailable.Result.Success == 1 &&
+            Journal.Load(c).Snapshots.Single().UnavailableSongs.SequenceEqual(["missing"]),
+            "One stale song ID cannot block the others or match another recording");
+        c.IndividualSongs.Clear();
+        string other = Path.Combine(c.AppleMusic.MediaFolder, "outside.m4a");
+        File.Copy(existing, other);
+        var empty = await engine.RunAsync(Mode.Sync, ct: ct);
+        var library = Library.Load(c);
+        Check(empty.Result.Total == 0 && library.Files.Single(f => f.Path == other).TrackIds.Count == 0 &&
+            File.Exists(existing) && File.Exists(managed), "Removing all sources preserves local files and tracks outside additions", empty);
+        var firstSeen = library.Files.Single(f => f.Path == other).FirstSeen;
+        string moved = other + ".m4a";
+        File.Move(other, moved);
+        await engine.RunAsync(Mode.Reconcile, ct: ct);
+        Check(Library.Load(c).Files.Single(f => f.Path == moved).FirstSeen == firstSeen, "A unique move retains history");
+        File.Delete(moved);
+        string invalid = Path.Combine(c.AppleMusic.MediaFolder, "bad.m4a");
+        File.WriteAllText(invalid, "broken");
+        var incomplete = await engine.RunAsync(Mode.Reconcile, ct: ct);
+        Check(incomplete.Fatal.Length > 0 && Library.Load(c).Files.All(f => f.MissingSince == null),
+            "Failed scans cannot mark songs missing");
+        File.Delete(invalid);
+        await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(Library.Load(c).Files.Single(f => f.Path == moved).MissingSince != null && !File.Exists(moved),
+            "Remember missing outside songs without restoring them");
     }
 
     private static async Task ServeAsync(TcpListener listener, string source, Func<int> nextDownload, CancellationToken ct)
@@ -236,6 +337,24 @@ public static class EngineChecks
                     """,
                 "POST /rest/getPlaylists.view HTTP/1.1" => """
                     "playlists":{"playlist":[{"id":"playlist","name":"iPod fixture"}]}
+                    """,
+                "POST /rest/search3.view HTTP/1.1" when new string(body).Contains("query=New+%2B+Track") => """
+                    "searchResult3":{"song":[{"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album"}]}
+                    """,
+                "POST /rest/getSong.view HTTP/1.1" when new string(body).Contains("id=missing") => """
+                    "song":{"id":"other"}
+                    """,
+                "POST /rest/getSong.view HTTP/1.1" when new string(body).Contains("id=new") => """
+                    "song":{"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":2,"size":SIZE,"path":"Fixture Artist/Fixture Album/01-02 New Track.flac"}
+                    """,
+                "POST /rest/getPlaylist.view HTTP/1.1" when new string(body).Contains("id=broken") => """
+                    "playlist":{"id":"broken","songCount":1,"entry":[]}
+                    """,
+                "POST /rest/getPlaylist.view HTTP/1.1" when new string(body).Contains("id=workout") => """
+                    "playlist":{"id":"workout","name":"Workout","songCount":3,"entry":[
+                    {"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":2},
+                    {"id":"existing","title":"Existing Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":1},
+                    {"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":2}]}
                     """,
                 "POST /rest/getPlaylist.view HTTP/1.1" when new string(body).Contains("id=playlist", StringComparison.Ordinal) => """
                     "playlist":{"id":"playlist","songCount":2,"entry":[

@@ -66,16 +66,16 @@ public sealed class Matching(Config c)
         return submitted.Count(song => FindSong(song, titles, index).Match.Kind == "Unique");
     }
 
-    internal int Reconcile(Journal state, Snapshot snapshot, List<Media> index)
+    internal int Reconcile(Journal state, List<Media> index)
     {
         var titles = index.ToLookup(m => Normalize(m.Tags.GetValueOrDefault("title")));
         var paths = index.Select(m => m.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>();
-        foreach (var t in snapshot.Entries)
+        foreach (var t in state.ActiveTracks())
         {
-            if (!ids.Add(t.Id)) continue;
+            ids.Add(t.Id);
             if (!state.Tracks.TryGetValue(t.Id, out var r))
-                state.Tracks.Add(t.Id, new Song { Track = t, Stage = "Eligible", Playlist = snapshot.Name });
+                state.Tracks.Add(t.Id, new Song { Track = t, Stage = "Eligible" });
             else if (r.Excluded || (r.Stage != "Confirmed" && !r.HandedOff && r.CopyHash == "" && r.OutputHash == ""))
                 r.Track = t;
         }
@@ -110,7 +110,6 @@ public sealed class Matching(Config c)
                     : "Apple Music may have taken the file. Check again before attempting a restore.");
             else if (r.Stage is "Ambiguous" or "Review") r.Set("Eligible");
         }
-        state.LastSnapshot = snapshot;
         state.Reconciled = true;
         return confirmed;
     }

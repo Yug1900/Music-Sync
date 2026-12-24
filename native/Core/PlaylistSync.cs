@@ -8,13 +8,13 @@ public sealed class PlaylistLink
     public string AppleId { get; set; } = "";
 }
 
-internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink link, List<Media> tracks)
+public sealed class PlaylistSync(Config config, Journal journal, PlaylistLink link, List<Media> tracks, string name)
 {
     internal PlaylistLink Link => link;
     internal List<Media> Tracks => tracks;
-    internal string Name { get; } = DisplayName(journal.LastSnapshot!.Name);
+    internal string Name { get; } = name;
 
-    internal static string DisplayName(string source)
+    public static string DisplayName(string source)
     {
         string name = string.Join("_", source.Split(Path.GetInvalidFileNameChars()));
         if (name.Length > 80) name = name[..(char.IsHighSurrogate(name[79]) ? 79 : 80)];
@@ -25,10 +25,9 @@ internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink 
         return name;
     }
 
-    internal static PlaylistSync? Prepare(Config c, Journal journal, List<Media> index, RunReport report)
+    internal static PlaylistSync? Prepare(Config c, Journal journal, Snapshot snapshot,
+        Dictionary<string,Media> files, RunReport report)
     {
-        var snapshot = journal.LastSnapshot!;
-        var files = index.ToDictionary(m => m.Path, StringComparer.OrdinalIgnoreCase);
         var tracks = new List<Media>();
         foreach (var entry in snapshot.Entries)
         {
@@ -43,10 +42,10 @@ internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink 
         int missing = snapshot.Entries.Count - tracks.Count;
         if (missing > 0)
         {
-            report.Counts.Warnings.Add($"Apple Music playlist has {tracks.Count} verified entries. Skipped {missing} unavailable entries.");
+            report.SourceIssue($"{snapshot.Name} has {tracks.Count} verified entries. Skipped {missing} unavailable entries.");
             if (tracks.Count == 0) return null;
         }
-        string name = DisplayName(snapshot.Name);
+        string name = DisplayName(snapshot.AppleName ?? snapshot.Name);
         if (!journal.ApplePlaylists.TryGetValue(snapshot.PlaylistId, out var link))
         {
             if (tracks.Count == 0) return null;
@@ -57,7 +56,7 @@ internal sealed class PlaylistSync(Config config, Journal journal, PlaylistLink 
             throw new InvalidDataException("Invalid managed playlist name.");
         if (link.AppleId == "") link.Name = name;
         // The source can be unchanged even when the Apple Music playlist was deleted.
-        return new(c, journal, link, tracks);
+        return new(c, journal, link, tracks, name);
     }
 
     internal void Remember(string appleId)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0 (2026-12-23)
+
+- Choose multiple Navidrome playlists in Sources. Each playlist can maintain its own Apple Music playlist with an optional custom name.
+- Search Navidrome and save individual songs without a playlist. The next scheduled or manual sync checks all selections together and imports each song ID once.
+- Browse local Apple Music files in Library, including songs added outside Music-Sync. See when a file was last present and which songs are missing. Removing the last source keeps the file and stops automatic restoration.
+- A playlist that fails to load keeps its previous contents while other sources sync. Check History for details. Existing playlist settings, links and import history carry over.
+
 ## 1.5.2 (2026-12-23)
 
 - Playlist sync now checks Apple Music even when all songs are already in your library and the Navidrome order is unchanged.

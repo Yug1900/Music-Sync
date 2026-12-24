@@ -44,7 +44,7 @@
     </Style>
     <Style TargetType="Button" x:Key="Nav" BasedOn="{StaticResource {x:Type Button}}">
       <Setter Property="FontWeight" Value="Normal"/><Setter Property="FontSize" Value="15"/>
-      <Setter Property="Margin" Value="12,3"/><Setter Property="Height" Value="40"/>
+      <Setter Property="Margin" Value="12,2"/><Setter Property="Height" Value="39"/>
       <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/>
       <Setter Property="Template"><Setter.Value>
         <ControlTemplate TargetType="Button">

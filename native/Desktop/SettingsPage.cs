@@ -17,7 +17,6 @@ public sealed class SettingsPage : UserControl
     private StackPanel fields = null!;
     private readonly List<Action> read = [];
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-    private readonly ComboBox playlists = new() { IsEditable = true, IsTextSearchEnabled = false };
     private readonly CancellationTokenSource lifetime = new();
     private string storedPassword;
     private bool dirty;
@@ -97,7 +96,7 @@ public sealed class SettingsPage : UserControl
         }
 
         Unloaded += (_, _) => lifetime.Cancel();
-        bool setup = string.IsNullOrWhiteSpace(config.PlaylistName);
+        bool setup = !config.HasSources;
         header.Children.Add(Label(setup ? "Set up Music-Sync" : "Settings", "Heading"));
         header.Children.Add(tabs);
 
@@ -125,7 +124,7 @@ public sealed class SettingsPage : UserControl
         if (loadError is not null)
             SetStatus(loadError, error: true);
         else if (setup)
-            SetStatus("Connect to Navidrome, choose a playlist, then set up your folders.");
+            SetStatus("Connect Navidrome and set up folders. Save, then choose music in Sources.");
 
         Tab("Server");
         Section("Navidrome");
@@ -151,13 +150,10 @@ public sealed class SettingsPage : UserControl
         read.Add(() => config.Navidrome.Password = clear.IsChecked == true ? "" :
             password.Password.Length == 0 ? storedPassword : password.Password);
 
-        Section("Playlist");
-        var connection = Button("Load playlists", async () => await CheckAsync(true));
+        var connection = Button("Test connection", async () => await CheckAsync(true));
         connection.IsEnabled = readable;
-        playlists.Text = config.PlaylistName;
-        playlists.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => { if (playlists.IsLoaded) dirty = true; }));
-        read.Add(() => config.PlaylistName = playlists.Text);
-        Row("Choose a playlist or type its exact name", playlists, connection);
+        fields.Children.Add(connection);
+        Caption("Manage playlists, Apple Music names and individual songs in Sources.");
 
         Options("Connection options", () =>
         {
@@ -209,9 +205,6 @@ public sealed class SettingsPage : UserControl
         var import = Folder("Automatically Add to Apple Music", config.AppleMusic.ImportFolder, value => config.AppleMusic.ImportFolder = value);
         Toggle("I enabled “Copy files to Media folder when adding to library” in Apple Music",
             config.AppleMusic.CopySettingConfirmed, value => config.AppleMusic.CopySettingConfirmed = value);
-        Toggle("Sync the Navidrome playlist in Apple Music (experimental)",
-            config.AppleMusic.SyncPlaylist, value => config.AppleMusic.SyncPlaylist = value);
-        Caption("Maintains a separate Music-Sync playlist. Requires Apple Music in English and an unlocked desktop. Its window may appear and music may play briefly before pausing.");
 
         find.Click += (_, _) =>
         {
@@ -339,40 +332,44 @@ public sealed class SettingsPage : UserControl
         checking = true;
         try
         {
-            SetStatus(connectionOnly ? "Connecting to Navidrome…" : "Checking the playlist, source, and tools…");
+            SetStatus(connectionOnly ? "Connecting to Navidrome…" : "Checking sources and tools…");
             Read(connectionOnly);
             var draft = config.Expanded();
             if (connectionOnly)
             {
-                var names = await Navidrome.PlaylistsAsync(draft, lifetime.Token);
-                var previous = playlists.Text;
-                playlists.ItemsSource = names;
-                playlists.Text = previous;
-                if (names.Count != 0 && playlists.IsVisible) playlists.IsDropDownOpen = true;
-                SetStatus(names.Count == 0 ? "Connected. This account has no playlists." : "Connected. Choose the exact playlist from the list.");
+                await Navidrome.PlaylistsAsync(draft, lifetime.Token);
+                SetStatus("Connected to Navidrome.");
             }
             else
             {
                 var result = await Task.Run(async () =>
                 {
                     draft.Validate();
-                    var snapshot = await Navidrome.FetchAsync(draft, lifetime.Token);
-                    if (snapshot.Entries.Count == 0)
-                        return (Message: "The selected playlist is empty. Add a track to check the source.", Error: true);
+                    if (!draft.HasSources)
+                    {
+                        await Navidrome.PlaylistsAsync(draft, lifetime.Token);
+                        return (Message: "Connected. Save, then choose music in Sources to test a track.", Error: false);
+                    }
+                    var report = new RunReport();
+                    var sources = await Navidrome.ReadSourcesAsync(draft, Journal.Load(draft), report, lifetime.Token);
+                    if (report.Counts.Warnings.Count > 0) return (Message: report.Counts.Warnings.First(), Error: true);
+                    var entries = sources.SelectMany(s => s.Entries).ToList();
+                    if (entries.Count == 0)
+                        return (Message: "Select at least one song to check the source.", Error: true);
                     if (draft.Source.DownloadFromNavidrome)
                     {
-                        var sample = snapshot.Entries.FirstOrDefault(t => t.CanDownload);
-                        if (sample == null) return (Message: "No FLAC original with a known file size in this playlist.", Error: true);
+                        var sample = entries.FirstOrDefault(t => t.CanDownload);
+                        if (sample == null) return (Message: "No FLAC original with a known file size in these selections.", Error: true);
                         await Preparation.CheckDownloadAsync(draft, sample, lifetime.Token);
                         return (Message: "Navidrome downloads, tools and Apple Music folders are accessible.", Error: false);
                     }
-                    foreach (var entry in snapshot.Entries)
+                    foreach (var entry in entries)
                     {
                         lifetime.Token.ThrowIfCancellationRequested();
                         try
                         {
                             if (File.Exists(await Paths.ResolveAsync(draft, entry, lifetime.Token)))
-                                return (Message: "Playlist, original FLAC, tools and Apple Music folders are accessible.", Error: false);
+                                return (Message: "Sources, original FLAC, tools and Apple Music folders are accessible.", Error: false);
                         }
                         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException) { }
                     }

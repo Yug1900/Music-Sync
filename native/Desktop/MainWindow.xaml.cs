@@ -56,7 +56,7 @@ public partial class MainWindow : Window
         };
         Deactivated += (_, _) => IdleMotion(false);
         CreateTray();
-        Go(Config == null || string.IsNullOrWhiteSpace(Config.PlaylistName) ? "Settings" : "Overview");
+        Go(Config == null ? "Settings" : Config.HasSources ? "Overview" : "Sources");
         timer.Tick += (_,_) => Tick();
         Tick();
         timer.Start();
@@ -143,7 +143,7 @@ public partial class MainWindow : Window
             if (!localRun || latest.Running || finished) state = latest;
             if (finished)
             {
-                if (currentPage is "Overview" or "Review" or "History") Go(currentPage);
+                if (currentPage is "Overview" or "Review" or "History" or "Library") Go(currentPage);
                 if (!IsActive && tray != null) tray.ShowBalloonTip(4500, "Music-Sync", state.Result + "  " + state.Detail, Forms.ToolTipIcon.Info);
                 UpdateSchedule();
             }
@@ -269,11 +269,14 @@ public partial class MainWindow : Window
         if (!force && Page.Content is SettingsPage old && !old.CanLeave()) return false;
         try
         {
-            if (name == "Settings" && (localRun || state.Running)) throw new InvalidOperationException("Wait for the current run to finish before changing the configuration.");
+            if (name is "Sources" or "Library" && Config == null) name = "Settings";
+            if (name is "Settings" or "Sources" && (localRun || state.Running)) throw new InvalidOperationException("Wait for the current run to finish before changing the configuration.");
             FrameworkElement next = name switch
             {
                 "Overview" => new Overview(this),
-                "Settings" => new SettingsPage(App.ConfigPath, () => { ReadConfig(); Go("Overview", true); }, ChooseConfig),
+                "Sources" => new SourcesPage(Config!, ReadConfig),
+                "Library" => new LibraryPage(this),
+                "Settings" => new SettingsPage(App.ConfigPath, () => { ReadConfig(); Go(Config?.HasSources == true ? "Overview" : "Sources", true); }, ChooseConfig),
                 "Schedule" => new SchedulePage(App.Integration, UpdateSchedule),
                 "History" => HistoryView.Create(this),
                 "Review" => new ReviewPage(this),
@@ -331,8 +334,8 @@ public partial class MainWindow : Window
             }, App.Palette == theme ? "Primary" : null));
         panel.Children.Add(choices);
         panel.Children.Add(Ui.Text("Prepare your iPod","Section",26));
-        panel.Children.Add(Ui.Text("1. In Apple Music > Settings > Files, enable copying to the media folder. In Music-Sync Settings, check the server, playlist and folders.\n\n" +
-            "2. Preview compares your playlist with local files. Sync now prepares missing songs and waits for Apple Music. Review lists uncertain matches and pending imports.\n\n" +
+        panel.Children.Add(Ui.Text("1. In Apple Music > Settings > Files, enable copying to the media folder. In Music-Sync Settings, check the server and folders. Choose playlists or songs in Sources.\n\n" +
+            "2. Preview compares your selections with local files. Sync now prepares missing songs and waits for Apple Music. Review lists uncertain matches and pending imports.\n\n" +
             "3. After verification, check space and selections in Apple Devices. Press Sync there to transfer music to your iPod.", null, 12));
         panel.Children.Add(Ui.Text("Diagnostics","Section",24));
         var verbose = new CheckBox { Content = "Include track paths and timing in future run reports", Margin = new Thickness(0,10,0,0), IsChecked = App.Runner.DetailedReports };

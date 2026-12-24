@@ -22,7 +22,7 @@ public partial class Overview : UserControl
             Playlist.FontSize = ActualWidth < 625 ? 24 : 34;
         };
         var config = host.Config;
-        Playlist.Text = !string.IsNullOrWhiteSpace(config?.PlaylistName) ? config.PlaylistName : "Choose a playlist";
+        Playlist.Text = config?.SourceSummary ?? "Set up Music-Sync";
         Playlist.ToolTip = Playlist.Text;
         if (config != null) _ = LoadArtAsync(config);
         HistoryView.Populate(Recent, config, true);
@@ -58,7 +58,7 @@ public partial class Overview : UserControl
     public void Show(Status state, string upcoming)
     {
         Upcoming.Text = upcoming + "   ›";
-        bool setup = string.IsNullOrWhiteSpace(window.Config?.PlaylistName);
+        bool setup = window.Config?.HasSources != true;
         bool waiting = state.Running && state.Stage == Engine.Waiting;
         bool counted = state.Running && state.Total > 0;
         string result = state.Result ?? "";
@@ -88,8 +88,8 @@ public partial class Overview : UserControl
         Counter.Text = counted ? $"{state.Current ?? 0} of {state.Total} {state.Unit}" : waiting ? state.Detail : state.Stage;
         string background = window.TrayAvailable ? "You can close this window. Sync will continue in the tray." : "Keep this window open until the run finishes.";
         Detail.Text = state.Running ? (!waiting && !string.IsNullOrEmpty(state.Detail) ? state.Detail : background) :
-            setup ? window.ConfigError ?? "Connect Navidrome and choose your music folders in Settings." :
-            !string.IsNullOrEmpty(state.Detail) ? state.Detail : "Preview your playlist or sync missing songs to Apple Music.";
+            setup ? window.ConfigError ?? "Choose playlists or individual songs in Sources." :
+            !string.IsNullOrEmpty(state.Detail) ? state.Detail : "Preview your selections or sync missing songs to Apple Music.";
         var key = $"{state.Running}-{setup}-{waiting}-{result}";
         if (key == actionKey) return;
         actionKey = key;
@@ -97,7 +97,7 @@ public partial class Overview : UserControl
         if (waiting) Actions.Children.Add(Ui.Action("Verify now", App.Runner.VerifyNow));
         else if (!state.Running)
         {
-            if (setup) Actions.Children.Add(Ui.Action("Open settings", () => window.Go("Settings"), "Primary"));
+            if (setup) Actions.Children.Add(Ui.Action("Choose sources", () => window.Go("Sources"), "Primary"));
             else
             {
                 Actions.Children.Add(Ui.Action("Sync now", () => window.Start(Mode.Sync), "Primary"));
