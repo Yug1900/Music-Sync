@@ -124,6 +124,7 @@ public partial class MainWindow : Window
             var schedule = await Task.Run(App.Integration.GetSchedule);
             upcoming = !schedule.Exists ? "Set schedule" : !schedule.Enabled ? "Paused" :
                 schedule.NextRun is DateTime next ? Ui.When(next) : "Scheduled";
+            if (schedule.Enabled && schedule.GameMode) upcoming += " · when\u00A0idle";
             if (schedule.NextRun > DateTime.Now && schedule.NextRun < checkSchedule) checkSchedule = schedule.NextRun.Value.AddSeconds(1);
         }
         catch { upcoming = "Unavailable"; }

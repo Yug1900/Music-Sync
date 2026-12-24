@@ -38,5 +38,12 @@ public static class WindowsChecks
                 throw new Exception("Incorrect recognition of Music-Sync " + mode + " target.");
         }
         try { integration.SaveSchedule(0, new TimeOnly(9, 0)); throw new Exception("Invalid interval accepted"); } catch (ArgumentOutOfRangeException) { }
+        dynamic normal = integration.CreateSchedule(24, new TimeOnly(9, 0), false);
+        dynamic game = integration.CreateSchedule(24, new TimeOnly(9, 0), true);
+        if (normal.Settings.RunOnlyIfIdle || !game.Settings.RunOnlyIfIdle ||
+            game.Settings.IdleSettings.StopOnIdleEnd || game.Settings.IdleSettings.RestartOnIdle ||
+            game.Settings.IdleSettings.WaitTimeout != game.Triggers.Item(1).Repetition.Interval ||
+            game.Actions.Item(1).Arguments != "--worker" + configArg)
+            throw new Exception("Game Mode must only delay scheduled starts and let active imports finish.");
     }
 }

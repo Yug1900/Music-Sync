@@ -40,7 +40,7 @@ The Windows app can also [mirror selected playlists in Apple Music](native/READM
 | Review matches | Schedule imports |
 | --- | --- |
 | ![Review highlighting a deluxe edition with a different album name](docs/wpf/review.png) | ![Schedule set to run every 12 hours starting at 9 AM](docs/wpf/schedule.png) |
-| Compare album editions, track numbers and durations before confirming a match. | Pick a start time and interval. Scheduled imports run while you’re signed in, even if you quit the app. |
+| Compare album editions, track numbers and durations before confirming a match. | Pick a start time and interval. Enable **Game Mode** to delay scheduled syncs until your PC is idle. The schedule works while you’re signed in, even if you quit the app. |
 
 ## Guides and support
 

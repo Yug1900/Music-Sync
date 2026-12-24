@@ -15,6 +15,7 @@ public sealed class SchedulePage : UserControl
     readonly TextBlock legacy = new() { TextWrapping = TextWrapping.Wrap };
     readonly TextBox hours = new() { Width = 190 };
     readonly TextBox start = new() { Width = 190 };
+    readonly CheckBox gameMode = new() { Content = "Game Mode", Margin = new Thickness(0, 24, 0, 0) };
     readonly Button pause = new() { Content = "Pause schedule" };
     readonly Button adopt = new() { Content = "Switch schedule to this app" };
     readonly Button adoptStartup = new() { Content = "Switch sign-in shortcut to this app" };
@@ -23,7 +24,8 @@ public sealed class SchedulePage : UserControl
     bool loading;
     internal bool HasChanges => schedule == null ||
         (hours.Text != schedule.Hours.ToString(CultureInfo.InvariantCulture) ||
-         start.Text != schedule.Start.ToString("HH:mm", CultureInfo.InvariantCulture));
+         start.Text != schedule.Start.ToString("HH:mm", CultureInfo.InvariantCulture) ||
+         gameMode.IsChecked != schedule.GameMode);
 
     public SchedulePage(WindowsIntegration windows, Action changed)
     {
@@ -35,7 +37,7 @@ public sealed class SchedulePage : UserControl
         pause.Margin = new Thickness(20, 0, 0, 0); pause.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(pause, Dock.Right); top.Children.Add(pause);
         var summary = new StackPanel();
-        summary.Children.Add(Styled(new TextBlock { Text = "Next sync" }, "Caption"));
+        summary.Children.Add(Ui.Text("Next scheduled sync", "Caption"));
         next.SetResourceReference(StyleProperty, "Section"); next.Margin = new Thickness(0, 4, 0, 0); summary.Children.Add(next);
         top.Children.Add(summary); panel.Children.Add(top);
         legacy.SetResourceReference(StyleProperty, "Caption"); legacy.Margin = new Thickness(0, 14, 0, 0); panel.Children.Add(legacy);
@@ -45,6 +47,10 @@ public sealed class SchedulePage : UserControl
         var timeField = Field("Start time (24-hour HH:mm)", start); timeField.Margin = new Thickness(28, 0, 0, 0); fields.Children.Add(timeField);
         panel.Children.Add(fields);
         details.SetResourceReference(StyleProperty, "Caption"); details.Margin = new Thickness(0, 18, 0, 0); details.TextWrapping = TextWrapping.Wrap; panel.Children.Add(details);
+        panel.Children.Add(gameMode);
+        var hint = Ui.Text("Delay scheduled syncs until Windows detects that your PC is idle. You can still use Sync now at any time.", "Caption", 6);
+        AutomationProperties.SetHelpText(gameMode, hint.Text);
+        panel.Children.Add(hint);
         var save = new Button { Content = "Save schedule", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 26, 0, 0) };
         save.SetResourceReference(StyleProperty, "Primary"); panel.Children.Add(save);
         error.SetResourceReference(TextBlock.ForegroundProperty, "Error"); error.Margin = new Thickness(0, 12, 0, 0); panel.Children.Add(error);
@@ -76,6 +82,7 @@ public sealed class SchedulePage : UserControl
             schedule = windows.GetSchedule();
             hours.Text = schedule.Hours.ToString(CultureInfo.InvariantCulture);
             start.Text = schedule.Start.ToString("HH:mm", CultureInfo.InvariantCulture);
+            gameMode.IsChecked = schedule.GameMode;
             next.Text = !schedule.Exists ? "Not scheduled" : !schedule.Enabled ? "Schedule paused" : schedule.NextRun is DateTime date ? date.ToString("f", CultureInfo.CurrentCulture) : "Pending";
             pause.Content = schedule.Enabled ? "Pause schedule" : "Resume schedule";
             pause.Visibility = schedule.Exists ? Visibility.Visible : Visibility.Collapsed;
@@ -106,7 +113,7 @@ public sealed class SchedulePage : UserControl
     void Save()
     {
         if (!Values(out int interval, out TimeOnly time)) return;
-        try { windows.SaveSchedule(interval, time); Refresh(); changed(); }
+        try { windows.SaveSchedule(interval, time, gameMode.IsChecked == true); Refresh(); changed(); }
         catch (Exception ex) { error.Text = ex.Message; }
     }
     void PauseOrResume()
@@ -119,7 +126,7 @@ public sealed class SchedulePage : UserControl
     void ChangeTray(bool enabled)
     {
         if (loading) return;
-        try { windows.StartInTray = enabled; Refresh(); changed(); }
+        try { windows.StartInTray = enabled; adoptStartup.Visibility = Visibility.Collapsed; changed(); }
         catch (Exception ex) { Refresh(); error.Text = ex.Message; }
     }
     void AdoptSchedule()

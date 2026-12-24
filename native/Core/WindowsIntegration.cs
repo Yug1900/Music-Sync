@@ -7,7 +7,7 @@ using Microsoft.Win32;
 
 namespace MusicSync;
 
-public record ScheduleInfo(bool Enabled, int Hours, TimeOnly Start, DateTime? NextRun, bool LegacyTarget = false, bool Exists = true);
+public record ScheduleInfo(bool Enabled, int Hours, TimeOnly Start, DateTime? NextRun, bool LegacyTarget = false, bool Exists = true, bool GameMode = false);
 
 public sealed class WindowsIntegration(string configPath)
 {
@@ -39,21 +39,20 @@ public sealed class WindowsIntegration(string configPath)
         dynamic folder = Folder();
         dynamic? task = Task(folder);
         if (task is null) return new(false, 24, new TimeOnly(9, 0), null, false, false);
-        dynamic trigger = task.Definition.Triggers.Item(1);
+        dynamic definition = task.Definition;
+        dynamic trigger = definition.Triggers.Item(1);
         string interval = trigger.Repetition.Interval;
         int hours = string.IsNullOrEmpty(interval) ? 24 : checked((int)XmlConvert.ToTimeSpan(interval).TotalHours);
         DateTime boundary = DateTime.Parse((string)trigger.StartBoundary, System.Globalization.CultureInfo.InvariantCulture);
         DateTime next = task.NextRunTime;
-        return new((bool)task.Enabled, hours, TimeOnly.FromDateTime(boundary), (bool)task.Enabled && next != DateTime.MinValue ? (DateTime?)next : null, Legacy(task));
+        return new((bool)task.Enabled, hours, TimeOnly.FromDateTime(boundary), (bool)task.Enabled && next != DateTime.MinValue ? (DateTime?)next : null,
+            Legacy(task), GameMode: (bool)definition.Settings.RunOnlyIfIdle);
     }
-    public void SaveSchedule(int hours, TimeOnly start)
+    internal dynamic CreateSchedule(int hours, TimeOnly start, bool gameMode)
     {
         if (hours is < 1 or > 744) throw new ArgumentOutOfRangeException(nameof(hours));
         if (start.Second != 0 || start.Millisecond != 0 || start.Ticks % TimeSpan.TicksPerMillisecond != 0) throw new ArgumentException("Start must use whole minutes.", nameof(start));
-        dynamic service = Com("Schedule.Service"); service.Connect(); dynamic folder = service.GetFolder("\\");
-        dynamic? existing = Task(folder);
-        if (existing is not null && Legacy(existing)) throw new InvalidOperationException("Existing schedule targets another application; switch it over explicitly before saving.");
-        dynamic definition = service.NewTask(0);
+        dynamic definition = Com("Schedule.Service").NewTask(0);
         definition.RegistrationInfo.Description = "Periodic Music-Sync run for this user and configuration.";
         definition.Principal.UserId = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
         definition.Principal.LogonType = 3; definition.Principal.RunLevel = 0;
@@ -63,7 +62,22 @@ public sealed class WindowsIntegration(string configPath)
         dynamic trigger = definition.Triggers.Create(1);
         trigger.StartBoundary = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + "T" + start.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) + ":00";
         trigger.Enabled = true; trigger.Repetition.Interval = $"PT{hours}H";
+        if (gameMode)
+        {
+            definition.Settings.RunOnlyIfIdle = true;
+            definition.Settings.IdleSettings.WaitTimeout = trigger.Repetition.Interval;
+            // Returning to the PC must never interrupt an import in progress.
+            definition.Settings.IdleSettings.StopOnIdleEnd = false;
+        }
         dynamic action = definition.Actions.Create(0); action.Path = Exe; action.Arguments = Arguments("--worker"); action.WorkingDirectory = AppContext.BaseDirectory;
+        return definition;
+    }
+    public void SaveSchedule(int hours, TimeOnly start, bool gameMode = false)
+    {
+        dynamic definition = CreateSchedule(hours, start, gameMode);
+        dynamic folder = Folder();
+        dynamic? existing = Task(folder);
+        if (existing is not null && Legacy(existing)) throw new InvalidOperationException("Existing schedule targets another application; switch it over explicitly before saving.");
         folder.RegisterTaskDefinition(TaskName, definition, 1, null, null, 3, null);
         folder.RegisterTaskDefinition(TaskName, definition, 6, null, null, 3, null);
     }

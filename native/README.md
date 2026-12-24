@@ -83,6 +83,8 @@ Upgrades keep your previous playlist, Auto-add choice, library matches, pending 
 
 In **Schedule**, choose one local start time for all sources and an interval of **1–744 hours**. Save the schedule after your first verified import.
 
+To avoid interruptions while playing, check **Game Mode** and select **Save schedule**. If your PC is busy at the scheduled time, Windows Task Scheduler waits until it detects that the PC is idle, even with Music-Sync closed. The overview and tray show the next scheduled time, which can advance while a sync is waiting. **Sync now** still starts immediately. A sync in progress continues if you return. Game Mode is off by default.
+
 - **Close** hides the window in the tray. Hover over the icon for progress.
 - **Quit** ends the tray session. Independent workers continue, and Windows runs scheduled imports while you’re signed in.
 - **Start in the tray at sign-in** controls the icon separately from the schedule.

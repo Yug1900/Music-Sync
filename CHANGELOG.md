@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0 (2026-12-24)
+
+- In **Schedule**, turn on **Game Mode** and select **Save schedule** to delay automatic syncs until Windows detects that your PC is idle. The overview and tray show “when idle” beside the scheduled time.
+- **Sync now** still starts immediately. If you return during a sync, it continues to completion. Game Mode is off by default.
+
 ## 1.6.1 (2026-12-24)
 
 - Changing the order in Navidrome no longer removes and re-adds songs. Sync keeps the Apple Music order, appends missing songs and accounts for repeated tracks.
