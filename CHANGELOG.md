@@ -2,7 +2,7 @@
 
 ## 1.7.1 (2026-12-26)
 
-- Music-Sync can now find FLAC originals when Navidrome generates names with colons or lists a track under a different artist folder, including compilations. Multiple matches still require review. Use **Review → Check matches again** to retry.
+- Music-Sync can now find FLAC originals when Navidrome generates names with colons or lists a track under a different artist folder, including compilations. Music-Sync checks the artist folder first and only searches other folders if it finds no match. Multiple matches still require review. Use **Review → Check matches again** to retry.
 
 ## 1.7.0 (2026-12-24)
 

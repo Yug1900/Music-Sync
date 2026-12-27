@@ -209,7 +209,14 @@ public static class AudioChecks
         File.Copy(file, copy);
         try { await new Paths.SourceResolver(c).ResolveAsync(track, default); throw new InvalidOperationException("Accepted duplicate"); }
         catch (InvalidDataException e) when (e.Message.Contains("Multiple matching originals")) { }
-        File.Delete(copy);
+        var artist = Directory.CreateDirectory(Path.Combine(c.Source.Root, "Soloist"));
+        var preferred = Path.Combine(artist.FullName, "preferred.flac");
+        File.Move(copy, preferred);
+        Check(await new Paths.SourceResolver(c).ResolveAsync(track, default) == preferred,
+            "Prefer a unique artist-folder match over an identical copy elsewhere");
+        File.Delete(preferred);
+        Check(await new Paths.SourceResolver(c).ResolveAsync(track, default) == file,
+            "Fall back when the artist folder exists but has no match");
         File.Delete(file);
         c.Source.ApiPathPrefix = previous;
     }

@@ -67,7 +67,7 @@ public static class Paths
 
     public sealed class SourceResolver(Config c)
     {
-        // Index the share only once per run. Virtual names come from tags, never use them as filesystem paths.
+        // Build the shared fallback index only if the artist search misses.
         ILookup<long, FileInfo>? originals;
 
         static IEnumerable<FileInfo> Files(string folder, CancellationToken ct, bool skipInaccessible = false)
@@ -89,24 +89,41 @@ public static class Paths
                                !track.Path.Replace('\\', '/').StartsWith('/');
             string relative = Relative(c, track.Path, virtualPath);
             var parts = relative.Split('/');
-            string folder;
-            IEnumerable<FileInfo> candidates;
-            if (virtualPath)
-            {
-                if (parts.Length < 3) throw new InvalidDataException("Expected a Navidrome artist, album and FLAC name.");
-                folder = Full(c.Source.Root);
-                originals ??= Files(folder, ct, skipInaccessible: true).ToLookup(file => file.Length);
-                candidates = originals[size];
-            }
-            else
+            if (!virtualPath)
             {
                 string direct = Mapped(c, relative);
                 if (File.Exists(direct)) return direct;
                 if (size <= 0 || parts.Length < 3)
                     throw new FileNotFoundException($"No source found at {direct}. Check the source folder and API path prefix.");
-                folder = Mapped(c, parts[0]);
-                candidates = Files(folder, ct).Where(file => file.Length == size);
             }
+            if (parts.Length < 3) throw new InvalidDataException("Expected a Navidrome artist, album and FLAC name.");
+
+            // Only the artist component is a folder hint. Album and title may contain colons.
+            string folder = Full(c.Source.Root);
+            if (!virtualPath || (parts[0].IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
+                                 !parts[0].EndsWith('.') && !parts[0].EndsWith(' ')))
+            {
+                string artist = Mapped(c, parts[0]);
+                if (!virtualPath || Directory.Exists(artist))
+                {
+                    var match = await FindAsync(track, artist, Files(artist, ct).Where(file => file.Length == size), ct);
+                    if (match != null) return match;
+                }
+                if (!virtualPath) folder = artist;
+            }
+
+            if (virtualPath)
+            {
+                originals ??= Files(folder, ct, skipInaccessible: true).ToLookup(file => file.Length);
+                var match = await FindAsync(track, folder, originals[size], ct);
+                if (match != null) return match;
+            }
+            throw new FileNotFoundException($"Navidrome returned “{track.Path}”. No FLAC under {folder} matched its size, tags and duration.");
+        }
+
+        async Task<string?> FindAsync(Track track, string folder, IEnumerable<FileInfo> candidates, CancellationToken ct)
+        {
+            long size = track.OriginalSize;
             var matching = new Matching(c);
             string? found = null;
             foreach (var file in candidates)
@@ -118,7 +135,7 @@ public static class Paths
                 if (found != null) throw new InvalidDataException($"Multiple matching originals under {folder}. No file selected.");
                 found = file.FullName;
             }
-            return found ?? throw new FileNotFoundException($"Navidrome returned “{track.Path}”. No FLAC under {folder} matched its size, tags and duration.");
+            return found;
         }
     }
 }
