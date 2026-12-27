@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace MusicSync;
 
 public static class Paths
@@ -74,7 +76,15 @@ public static class Paths
         {
             Safe(folder);
             var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = skipInaccessible };
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*.flac", options))
+            var files = new FileSystemEnumerable<FileInfo>(folder, (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(), options)
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory && entry.FileName.EndsWith(".flac", StringComparison.OrdinalIgnoreCase)
+            };
+            // Samba can report a network error when opening the Linux recovery directory.
+            if (skipInaccessible)
+                files.ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+                    !entry.FileName.SequenceEqual("lost+found") || !entry.Directory.SequenceEqual(folder);
+            foreach (var file in files)
             {
                 ct.ThrowIfCancellationRequested();
                 yield return file;

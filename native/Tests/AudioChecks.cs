@@ -189,9 +189,13 @@ public static class AudioChecks
             Artist = "Soloist", Album = "Suite: III", Title = "Test: Song", Duration = 1,
             Extra = new() { ["size"] = System.Text.Json.JsonSerializer.SerializeToElement(new FileInfo(file).Length) }
         };
+        var recovery = Directory.CreateDirectory(Path.Combine(c.Source.Root, "lost+found"));
+        var recovered = Path.Combine(recovery.FullName, "recovered.flac");
+        File.Copy(file, recovered);
         var resolver = new Paths.SourceResolver(c);
         track.Path = "Soloist/Suite III/04 - Test Song.flac";
-        Check(await resolver.ResolveAsync(track, default) == file, "Compilation outside track artist folder");
+        Check(await resolver.ResolveAsync(track, default) == file, "Find compilation without counting a Linux recovery copy");
+        File.Delete(recovered);
         track.Path = "Soloist/Suite: III/04 - Test: Song.flac";
         Check(await resolver.ResolveAsync(track, default) == file, "Colons in virtual album and title");
         foreach (var invalid in new[] { "/music/A/B/file:stream.flac", "A/../file.flac", "C:/B/file.flac" })
