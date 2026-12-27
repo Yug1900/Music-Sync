@@ -363,12 +363,13 @@ public sealed class SettingsPage : UserControl
                         await Preparation.CheckDownloadAsync(draft, sample, lifetime.Token);
                         return (Message: "Navidrome downloads, tools and Apple Music folders are accessible.", Error: false);
                     }
+                    var resolver = new Paths.SourceResolver(draft);
                     foreach (var entry in entries)
                     {
                         lifetime.Token.ThrowIfCancellationRequested();
                         try
                         {
-                            if (File.Exists(await Paths.ResolveAsync(draft, entry, lifetime.Token)))
+                            if (File.Exists(await resolver.ResolveAsync(entry, lifetime.Token)))
                                 return (Message: "Sources, original FLAC, tools and Apple Music folders are accessible.", Error: false);
                         }
                         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException) { }

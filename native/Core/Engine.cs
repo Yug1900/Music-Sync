@@ -183,6 +183,7 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
             var selected = new List<Song>();
             var eligible = journal.Current().Where(r => r.Eligible).ToList();
             bool preview = mode == Mode.Preview || (!proven && approve != null);
+            var resolver = new Paths.SourceResolver(c);
             int checkedSources = 0;
             foreach (Song r in eligible)
             {
@@ -197,7 +198,7 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
                             throw new InvalidDataException("Navidrome downloads require a FLAC original with a known file size.");
                         r.Source = "Navidrome";
                     }
-                    else r.Source = await Paths.ResolveAsync(c, r.Track, ct);
+                    else r.Source = await resolver.ResolveAsync(r.Track, ct);
                     if (mappingFailure) r.Set("Eligible");
                     if (preview)
                     {

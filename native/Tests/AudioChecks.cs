@@ -28,6 +28,7 @@ public static class AudioChecks
                  "-metadata", "artists=RÜFÜS;Hans Zimmer", "-metadata", "lyrics=First line\nCafé 日本語",
                  "-metadata", "track=01/12", "-metadata", "mood=Carefree", source], "Cannot synthesize FLAC fixture", default);
 
+            await CheckVirtualPaths(c);
             var original = await Audio.ProbeAsync(c, source, default);
             Check(original.Bits == 24 && original.Rate == 48000 && original.Artwork, "Fixture depth, sample rate and artwork");
             var temporary = output + ".partial";
@@ -172,6 +173,45 @@ public static class AudioChecks
             "Changed output remains untouched and is regenerated in a fresh directory");
         Check(repair.Stage == "TranscodeComplete" && repair.Copy != priorCopy && File.Exists(priorCopy) &&
             Imports.Intact(repair.Output, repair.OutputHash), "Repaired original is recopied and converted");
+    }
+
+    static async Task CheckVirtualPaths(Config c)
+    {
+        var previous = c.Source.ApiPathPrefix;
+        c.Source.ApiPathPrefix = "/music/";
+        var folder = Directory.CreateDirectory(Path.Combine(c.Source.Root, "Various Artists"));
+        var file = Path.Combine(folder.FullName, "04 - Sample.flac");
+        await Audio.RunAsync(c.Tools.FFmpeg,
+            ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", "-metadata", "artist=Soloist",
+             "-metadata", "album=Suite: III", "-metadata", "title=Test: Song", file], "Cannot create test original", default);
+        var track = new Track
+        {
+            Artist = "Soloist", Album = "Suite: III", Title = "Test: Song", Duration = 1,
+            Extra = new() { ["size"] = System.Text.Json.JsonSerializer.SerializeToElement(new FileInfo(file).Length) }
+        };
+        var resolver = new Paths.SourceResolver(c);
+        track.Path = "Soloist/Suite III/04 - Test Song.flac";
+        Check(await resolver.ResolveAsync(track, default) == file, "Compilation outside track artist folder");
+        track.Path = "Soloist/Suite: III/04 - Test: Song.flac";
+        Check(await resolver.ResolveAsync(track, default) == file, "Colons in virtual album and title");
+        foreach (var invalid in new[] { "/music/A/B/file:stream.flac", "A/../file.flac", "C:/B/file.flac" })
+        {
+            track.Path = invalid;
+            try { await resolver.ResolveAsync(track, default); throw new InvalidOperationException(invalid); }
+            catch (InvalidDataException) { }
+        }
+        track.Path = "Soloist/Suite: III/04 - Test: Song.flac";
+        track.Title = "Different";
+        try { await resolver.ResolveAsync(track, default); throw new InvalidOperationException("Accepted mismatched tags"); }
+        catch (FileNotFoundException) { }
+        track.Title = "Test: Song";
+        var copy = Path.Combine(c.Source.Root, "duplicate.flac");
+        File.Copy(file, copy);
+        try { await new Paths.SourceResolver(c).ResolveAsync(track, default); throw new InvalidOperationException("Accepted duplicate"); }
+        catch (InvalidDataException e) when (e.Message.Contains("Multiple matching originals")) { }
+        File.Delete(copy);
+        File.Delete(file);
+        c.Source.ApiPathPrefix = previous;
     }
 
     private static void Check(bool condition, string test)

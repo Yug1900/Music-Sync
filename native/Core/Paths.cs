@@ -36,7 +36,7 @@ public static class Paths
         }
     }
 
-    static string Relative(Config c, string apiPath, bool allowVirtual)
+    static string Relative(Config c, string apiPath, bool virtualPath)
     {
         string path = apiPath.Replace('\\', '/');
         string prefix = c.Source.ApiPathPrefix.Replace('\\', '/');
@@ -44,10 +44,10 @@ public static class Paths
         {
             prefix = prefix.TrimEnd('/') + "/";
             if (path.StartsWith(prefix, StringComparison.Ordinal)) path = path[prefix.Length..];
-            else if (!allowVirtual || path.StartsWith('/') || !prefix.StartsWith('/'))
+            else if (!virtualPath)
                 throw new InvalidDataException($"Navidrome returned “{path}”. The configured prefix is “{prefix}”. Check Settings → Folders.");
         }
-        if (string.IsNullOrWhiteSpace(path) || path.Contains(':') || path.Split('/').Any(part => part is "" or "." or ".."))
+        if (string.IsNullOrWhiteSpace(path) || (!virtualPath && path.Contains(':')) || Path.IsPathRooted(path) || path.Split('/').Any(part => part is "" or "." or ".."))
             throw new InvalidDataException("The API path must map to a relative path below Source.Root.");
         if (!Path.GetExtension(path).Equals(".flac", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The source path must identify a FLAC file.");
@@ -65,35 +65,60 @@ public static class Paths
 
     public static string Source(Config c, string apiPath) => Mapped(c, Relative(c, apiPath, false));
 
-    public static async Task<string> ResolveAsync(Config c, Track track, CancellationToken ct)
+    public sealed class SourceResolver(Config c)
     {
-        long size = track.OriginalSize;
-        bool sized = size > 0;
-        string relative = Relative(c, track.Path, sized);
-        string direct = Mapped(c, relative);
-        string prefix = c.Source.ApiPathPrefix.Replace('\\', '/');
-        bool virtualPath = prefix.StartsWith('/') && !track.Path.Replace('\\', '/').StartsWith('/');
-        if (!virtualPath && File.Exists(direct)) return direct;
+        // Index the share only once per run. Virtual names come from tags, never use them as filesystem paths.
+        ILookup<long, FileInfo>? originals;
 
-        // Navidrome can synthesize Artist/Album/Disc-Track names from tags.
-        // Only search that artist's subtree, and never pick by filename alone.
-        var parts = relative.Split('/');
-        if (!sized || parts.Length < 3)
-            throw new FileNotFoundException($"No source found at {direct}. Check the source folder and API path prefix.");
-        var artist = Mapped(c, parts[0]);
-        if (!Directory.Exists(artist)) throw new DirectoryNotFoundException($"Cannot find the artist folder {artist}. Check Settings → Folders.");
-        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
-        var matching = new Matching(c);
-        string? found = null;
-        foreach (var file in new DirectoryInfo(artist).EnumerateFiles("*.flac", options))
+        static IEnumerable<FileInfo> Files(string folder, CancellationToken ct, bool skipInaccessible = false)
+        {
+            Safe(folder);
+            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = skipInaccessible };
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*.flac", options))
+            {
+                ct.ThrowIfCancellationRequested();
+                yield return file;
+            }
+        }
+
+        public async Task<string> ResolveAsync(Track track, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            if (file.Length != size) continue;
-            var media = await Audio.ProbeAsync(c, file.FullName, ct);
-            if (media.Codec != "flac" || media.Size != size || matching.Find(track, [media]).Kind != "Unique") continue;
-            if (found != null) throw new InvalidDataException($"Multiple matching originals under {artist}. No file selected.");
-            found = file.FullName;
+            long size = track.OriginalSize;
+            bool virtualPath = size > 0 && c.Source.ApiPathPrefix.Replace('\\', '/').StartsWith('/') &&
+                               !track.Path.Replace('\\', '/').StartsWith('/');
+            string relative = Relative(c, track.Path, virtualPath);
+            var parts = relative.Split('/');
+            string folder;
+            IEnumerable<FileInfo> candidates;
+            if (virtualPath)
+            {
+                if (parts.Length < 3) throw new InvalidDataException("Expected a Navidrome artist, album and FLAC name.");
+                folder = Full(c.Source.Root);
+                originals ??= Files(folder, ct, skipInaccessible: true).ToLookup(file => file.Length);
+                candidates = originals[size];
+            }
+            else
+            {
+                string direct = Mapped(c, relative);
+                if (File.Exists(direct)) return direct;
+                if (size <= 0 || parts.Length < 3)
+                    throw new FileNotFoundException($"No source found at {direct}. Check the source folder and API path prefix.");
+                folder = Mapped(c, parts[0]);
+                candidates = Files(folder, ct).Where(file => file.Length == size);
+            }
+            var matching = new Matching(c);
+            string? found = null;
+            foreach (var file in candidates)
+            {
+                ct.ThrowIfCancellationRequested();
+                Safe(file.FullName);
+                var media = await Audio.ProbeAsync(c, file.FullName, ct);
+                if (media.Codec != "flac" || media.Size != size || matching.Find(track, [media]).Kind != "Unique") continue;
+                if (found != null) throw new InvalidDataException($"Multiple matching originals under {folder}. No file selected.");
+                found = file.FullName;
+            }
+            return found ?? throw new FileNotFoundException($"Navidrome returned “{track.Path}”. No FLAC under {folder} matched its size, tags and duration.");
         }
-        return found ?? throw new FileNotFoundException($"Navidrome returned “{track.Path}”. No FLAC under {artist} matched its size, tags and duration.");
     }
 }

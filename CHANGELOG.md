@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1 (2026-12-26)
+
+- Music-Sync can now find FLAC originals when Navidrome generates names with colons or lists a track under a different artist folder, including compilations. Multiple matches still require review. Use **Review → Check matches again** to retry.
+
 ## 1.7.0 (2026-12-24)
 
 - In **Schedule**, turn on **Game Mode** and select **Save schedule** to delay automatic syncs until Windows detects that your PC is idle. The overview and tray show “when idle” beside the scheduled time.
