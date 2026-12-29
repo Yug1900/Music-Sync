@@ -141,7 +141,7 @@ public static class Paths
                 ct.ThrowIfCancellationRequested();
                 Safe(file.FullName);
                 var media = await Audio.ProbeAsync(c, file.FullName, ct);
-                if (media.Codec != "flac" || media.Size != size || matching.Find(track, [media]).Kind != "Unique") continue;
+                if (media.Codec != "flac" || media.Size != size || matching.Find(track, [media], sourceFlac: true).Kind != "Unique") continue;
                 if (found != null) throw new InvalidDataException($"Multiple matching originals under {folder}. No file selected.");
                 found = file.FullName;
             }

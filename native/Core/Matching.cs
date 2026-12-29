@@ -15,29 +15,36 @@ public sealed class Matching(Config c)
         return c.Matching.IgnoreCase ? s.ToUpperInvariant() : s;
     }
 
-    public static bool NumbersAgree(Track track, Media candidate)
+    public static bool NumbersAgree(Track track, Media candidate, bool sourceFlac = false)
     {
-        static bool Conflict(string? a, string? b) =>
-            int.TryParse(a?.Split('/')[0], out int left) && int.TryParse(b?.Split('/')[0], out int right) && left != right;
         static Match Prefix(string path) =>
             Regex.Match(Path.GetFileNameWithoutExtension(path), @"^(?:(\d{1,3})-)?(\d{1,3})[ ._-]+");
-        if (Conflict(track.Number, candidate.Tags.GetValueOrDefault("track")) ||
-            Conflict(track.DiscNumber, candidate.Tags.GetValueOrDefault("disc"))) return false;
         var x = Prefix(track.Path);
         var y = Prefix(candidate.Path);
-        return !x.Success || !y.Success || (!Conflict(x.Groups[2].Value, y.Groups[2].Value) &&
-                                              !Conflict(x.Groups[1].Value, y.Groups[1].Value));
+        bool Agree(string server, string tag, int group)
+        {
+            if (int.TryParse(server?.Split('/')[0], out int left) &&
+                int.TryParse(candidate.Tags.GetValueOrDefault(tag)?.Split('/')[0], out int right))
+            {
+                if (left != right) return false;
+                // Navidrome generates paths from tags, but the original filename can predate a retag.
+                if (sourceFlac && left > 0) return true;
+            }
+            return !int.TryParse(x.Groups[group].Value, out left) ||
+                   !int.TryParse(y.Groups[group].Value, out right) || left == right;
+        }
+        return Agree(track.Number, "track", 2) && Agree(track.DiscNumber, "disc", 1);
     }
 
     internal record Result(string Kind, List<Media> Candidates, string Reason = "");
 
-    internal Result Find(Track t, IEnumerable<Media> sameTitle)
+    internal Result Find(Track t, IEnumerable<Media> sameTitle, bool sourceFlac = false)
     {
         if (string.IsNullOrWhiteSpace(t.Title) || string.IsNullOrWhiteSpace(t.Artist) ||
             string.IsNullOrWhiteSpace(t.Album) || t.Duration <= 0)
             return new("Review", [], "Missing title, artist, album or duration.");
         var near = sameTitle.Where(m => Math.Abs(m.Duration - t.Duration) <= c.Matching.DurationToleranceSeconds &&
-            Normalize(t.Title) == Normalize(m.Tags.GetValueOrDefault("title")) && NumbersAgree(t, m)).ToList();
+            Normalize(t.Title) == Normalize(m.Tags.GetValueOrDefault("title")) && NumbersAgree(t, m, sourceFlac)).ToList();
         var plausible = near.Where(m => Normalize(t.Artist, true) == Normalize(m.Tags.GetValueOrDefault("artist"), true) &&
             Normalize(t.Album) == Normalize(m.Tags.GetValueOrDefault("album"))).ToList();
         if (plausible.Count == 1) return new("Unique", plausible);

@@ -14,7 +14,7 @@ public static class EngineChecks
         var ct = deadline.Token;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        string source = Path.Combine(root, "Source", "Fixture Artist", "Fixture Artist - Fixture Album", "02 New Track.flac");
+        string source = Path.Combine(root, "Source", "Fixture Artist", "Fixture Artist - Fixture Album", "01 New Track.flac");
         int downloads = 0;
         var serve = ServeAsync(listener, source, () => Interlocked.Increment(ref downloads), ct);
         try

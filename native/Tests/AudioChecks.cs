@@ -183,7 +183,8 @@ public static class AudioChecks
         var file = Path.Combine(folder.FullName, "04 - Sample.flac");
         await Audio.RunAsync(c.Tools.FFmpeg,
             ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", "-metadata", "artist=Soloist",
-             "-metadata", "album=Suite: III", "-metadata", "title=Test: Song", file], "Cannot create test original", default);
+             "-metadata", "album=Suite: III", "-metadata", "title=Test: Song",
+             "-metadata", "track=6/12", "-metadata", "disc=1", file], "Cannot create test original", default);
         var track = new Track
         {
             Artist = "Soloist", Album = "Suite: III", Title = "Test: Song", Duration = 1,
@@ -221,6 +222,20 @@ public static class AudioChecks
         File.Delete(preferred);
         Check(await new Paths.SourceResolver(c).ResolveAsync(track, default) == file,
             "Fall back when the artist folder exists but has no match");
+
+        track.Path = "Soloist/Suite III/01-06 - Test Song.flac";
+        track.Number = "6";
+        track.DiscNumber = "1";
+        Check(await resolver.ResolveAsync(track, default) == file, "Matching FLAC tags override a stale filename number");
+        var media = await Audio.ProbeAsync(c, file, default);
+        Check(new Matching(c).Find(track, [media]).Kind == "Missing", "Managed files still require consistent filenames");
+        foreach (var (number, disc) in new[] { ("5", "1"), ("6", "2"), ("", "1") })
+        {
+            track.Number = number;
+            track.DiscNumber = disc;
+            try { await resolver.ResolveAsync(track, default); throw new InvalidOperationException("Ignored conflicting numbering"); }
+            catch (FileNotFoundException) { }
+        }
         File.Delete(file);
         c.Source.ApiPathPrefix = previous;
     }

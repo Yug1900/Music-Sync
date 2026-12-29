@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.3 (2026-12-29)
+
+- Fixed a source lookup failure when a FLAC filename has an outdated track or disc number. Music-Sync now uses the embedded number when it matches Navidrome and the file size matches. Choose **Review → Check matches again**, then **Sync now** to retry the playlist.
+
 ## 1.7.2 (2026-12-26)
 
 - Music-Sync skips the Linux recovery folder `lost+found` at the source root when searching across artist folders. This prevents a network error on Samba shares. Retry affected songs with **Review → Check matches again**.
