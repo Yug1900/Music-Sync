@@ -1,7 +1,7 @@
 <h1 align="center">Music-Sync</h1>
 
 <p align="center">
-  Bring your Navidrome playlists and individual songs into Apple Music on Windows.<br>
+  Bring your Navidrome playlists, songs, albums and artists into Apple Music on Windows.<br>
   Finish the transfer to your iPod in Apple Devices.
 </p>
 
@@ -16,9 +16,11 @@
 
 [Desktop design previews](docs/wpf/README.md) use sample data.
 
-Music-Sync compares your selected Navidrome playlists and individual songs with your local library and gets missing FLACs from a folder, SMB share or Navidrome. It converts them to **16-bit / 44.1 kHz ALAC** and verifies each local Apple Music copy before cleaning up temporary files.
+Music-Sync compares your Navidrome selections with your local library and gets missing FLACs from a folder, SMB share or Navidrome. It converts them to **16-bit / 44.1 kHz ALAC** and verifies each local Apple Music copy before cleaning up temporary files.
 
-**Sources** lets you choose playlists and search Navidrome for individual songs. Save your selections, then use **Sync now** or let the shared schedule run. Music-Sync checks each selected song ID once. Removing the last selection stops automatic restoration and keeps the local copy.
+**Sources** lets you choose playlists and search for individual songs, albums and artists. **Sync now** and scheduled runs pick up new releases and credited guest appearances. Turn off **Count removals** for any album or artist to keep earlier selections.
+
+The [Purge bin](native/README.md#purge-bin) lists Music-Sync imports that no source needs anymore. Group them by song, album or artist. Save them as individual songs or explicitly confirm their removal from Apple Music. Sync never deletes library songs automatically.
 
 **Library** shows local songs, including files added outside Music-Sync. It keeps a record of missing files. The scan covers the configured Apple Music Media folder and cannot see cloud-only tracks.
 
@@ -31,7 +33,7 @@ The Windows app can also [mirror selected playlists in Apple Music](native/READM
 
 1. Run **Music-Sync-Setup.exe** and open **Music-Sync** from Start.
 2. In **Settings**, [connect Navidrome, choose a source and set up Apple Music](native/README.md#set-up-the-app).
-3. In **Sources**, add playlists or individual songs. Select **Preview** and review uncertain matches.
+3. In **Sources**, add playlists, songs, albums or artists. Select **Preview** and review uncertain matches.
 4. Choose **Sync now**. Type `IMPORT` when prompted to approve the first import.
 5. After verification, check space and selections in **Apple Devices** and press **Sync**.
 

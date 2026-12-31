@@ -19,10 +19,11 @@ public partial class Overview : UserControl
         SizeChanged += (_,_) =>
         {
             Art.Width = Art.Height = ActualWidth < 625 ? 68 : 104;
-            Playlist.FontSize = ActualWidth < 625 ? 24 : 34;
+            Playlist.FontSize = Playlist.Text.Length > 28 ? 21 : ActualWidth < 625 ? 24 : 34;
         };
         var config = host.Config;
         Playlist.Text = config?.SourceSummary ?? "Set up Music-Sync";
+        if (config?.Collections.Count > 0) Playlist.TextWrapping = TextWrapping.Wrap;
         Playlist.ToolTip = Playlist.Text;
         if (config != null) _ = LoadArtAsync(config);
         HistoryView.Populate(Recent, config, true);
@@ -88,7 +89,7 @@ public partial class Overview : UserControl
         Counter.Text = counted ? $"{state.Current ?? 0} of {state.Total} {state.Unit}" : waiting ? state.Detail : state.Stage;
         string background = window.TrayAvailable ? "You can close this window. Sync will continue in the tray." : "Keep this window open until the run finishes.";
         Detail.Text = state.Running ? (!waiting && !string.IsNullOrEmpty(state.Detail) ? state.Detail : background) :
-            setup ? window.ConfigError ?? "Choose playlists or individual songs in Sources." :
+            setup ? window.ConfigError ?? "Choose playlists, songs, albums or artists in Sources." :
             !string.IsNullOrEmpty(state.Detail) ? state.Detail : "Preview your selections or sync missing songs to Apple Music.";
         var key = $"{state.Running}-{setup}-{waiting}-{result}";
         if (key == actionKey) return;

@@ -16,7 +16,8 @@ public static class EngineChecks
         listener.Start();
         string source = Path.Combine(root, "Source", "Fixture Artist", "Fixture Artist - Fixture Album", "01 New Track.flac");
         int downloads = 0;
-        var serve = ServeAsync(listener, source, () => Interlocked.Increment(ref downloads), ct);
+        var catalog = new Catalog();
+        var serve = ServeAsync(listener, source, () => Interlocked.Increment(ref downloads), catalog, ct);
         try
         {
             var c = new Config { PlaylistName = "iPod fixture" };
@@ -191,6 +192,8 @@ public static class EngineChecks
             File.Copy(pending.Output, managed);
             await engine.RunAsync(Mode.Reconcile, ct: ct);
             await CheckSources(c, existing, managed, ct);
+            await CheckCollections(c, catalog, existing, managed, ct);
+            c.Collections = [];
             c.Playlists = [];
             c.IndividualSongs = [];
             c.PlaylistName = "iPod fixture";
@@ -295,7 +298,159 @@ public static class EngineChecks
             "Remember missing outside songs without restoring them");
     }
 
-    private static async Task ServeAsync(TcpListener listener, string source, Func<int> nextDownload, CancellationToken ct)
+    sealed class Catalog
+    {
+        public const string Existing = """{"id":"existing","title":"Existing Track","artist":"Fixture Artist","album":"Fixture Album","track":1,"duration":1}""";
+        public const string Addition = """{"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album","duration":1,"track":2,"artistId":"other","artists":[{"id":"other","name":"Host"},{"id":"same","name":"Fixture Artist"}]}""";
+        public string Album = Existing;
+        public int Count = 1;
+        public bool MissingSong;
+        public bool NewRelease;
+    }
+
+    static async Task CheckCollections(Config c, Catalog catalog, string existing, string managed, CancellationToken ct)
+    {
+        var album = (await Navidrome.SearchCollectionsAsync(c, SourceKind.Album, "Fixture", 50, ct)).Single();
+        var artist = (await Navidrome.SearchCollectionsAsync(c, SourceKind.Artist, "Fixture", 0, ct)).Single();
+        Check(album.Id == artist.Id && album.Key != artist.Key && album.Name == "Fixture Album — Fixture Artist",
+            "Paged album and artist search use independent IDs and preserve the album artist");
+        var engine = new Engine(c);
+        c.Collections = [album];
+        Check(c.HasSources && c.SourceSummary == "1 album", "A collection can be the only source");
+        var first = await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(first.Result.Total == 1 && first.Result.Success == 1, "Album-only sync", first);
+        catalog.Count = 2;
+        catalog.Album += "," + Catalog.Addition;
+        var expanded = await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(expanded.Result.Success == 2 && expanded.Counts.Submitted == 0 && PurgeBin.Songs(Journal.Load(c)).Count == 0,
+            "New album members are selected and returning songs leave the bin", expanded);
+        catalog.Album = Catalog.Existing;
+        var partial = await engine.RunAsync(Mode.Sync, ct: ct);
+        var snapshot = Journal.Load(c).Snapshots.Single();
+        Check(partial.Result.Status == "Needs attention" && snapshot.Unavailable && snapshot.Entries.Count == 2 &&
+            PurgeBin.Songs(Journal.Load(c)).Count == 0, "Incomplete album preserves membership without queuing anything", partial);
+        catalog.Count = 1;
+        c.Collections = [album with { CountRemovals = false }];
+        catalog.MissingSong = true;
+        var missing = await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(missing.Result.Status == "Needs attention" && Journal.Load(c).Membership()["new"].Contains("unavailable") &&
+            PurgeBin.Songs(Journal.Load(c)).Count == 0, "Keep unavailable past selections through retries", missing);
+        catalog.MissingSong = false;
+        var retained = await engine.RunAsync(Mode.Sync, ct: ct);
+        Check(retained.Result.Success == 2 && Journal.Load(c).Current().Any(s => s.Track.Id == "new"),
+            "Additions-only refreshes old songs by ID even after a failed snapshot", retained);
+        c.Collections = [album, artist];
+        var overlap = await engine.RunAsync(Mode.Sync, ct: ct);
+        var journal = Journal.Load(c);
+        Check(overlap.Result.Success == 2 && overlap.Result.Total == 2 && journal.Snapshots.All(s => s.AppleName == null) &&
+            journal.Membership()["new"] == "Artist · Fixture Artist" && journal.Membership()["existing"].Contains("Album ·") &&
+            PurgeBin.Songs(journal).Count == 0, "Include page-two guest credits, exclude unrelated compilation and namesake tracks", overlap);
+        var guest = journal.Snapshots.Single(s => s.CollectionKey == artist.Key).Entries.Single(t => t.Id == "new");
+        Check(PurgeBin.Groups([new Song { Track = guest, Stage = "Confirmed" }], SourceKind.Artist).Count == 2,
+            "A featured song is visible under both credited artists");
+        c.Collections = [artist];
+        catalog.NewRelease = true;
+        var release = await Navidrome.ReadSourcesAsync(c, journal, new(), ct);
+        Check(release.Single().Entries.Select(t => t.Id).ToHashSet().SetEquals(["existing", "new", "fresh"]),
+            "Following an artist picks up an entire new co-credited album");
+        catalog.NewRelease = false;
+        c.Collections = [album];
+        var preview = await engine.RunAsync(Mode.Preview, ct: ct);
+        Check(preview.Diagnostics.Any(s => s.Contains("Purge bin")) && PurgeBin.Songs(Journal.Load(c)).Count == 0,
+            "Preview reports prospective removals without queuing them", preview);
+        catalog.Album = Catalog.Addition.Replace("\"new\"", "\"alias\"");
+        await engine.RunAsync(Mode.Reconcile, ct: ct);
+        Check(PurgeBin.Songs(Journal.Load(c)).Count == 0, "Another ID using the same managed file protects the copy");
+        catalog.Album = "";
+        catalog.Count = 0;
+        await engine.RunAsync(Mode.Sync, ct: ct);
+        var pending = PurgeBin.Songs(Journal.Load(c));
+        Check(pending.Single().Track.Id == "new" && File.Exists(managed) && File.Exists(existing),
+            "Only the imported copy is queued, and unattended sync deletes nothing");
+        List<Song> group = [pending.Single(), journal.Tracks["existing"]];
+        Check(PurgeBin.Groups(group, SourceKind.Song).Count == 2 && PurgeBin.Groups(group, SourceKind.Album).Single().Songs.Count == 2 &&
+            PurgeBin.Groups(group, SourceKind.Artist).Single().Songs.Count == 2, "Bin views act on their member songs");
+
+        string path = Path.Combine(Path.GetDirectoryName(c.Paths.StateFile)!, "fixture.json");
+        c.Save(path);
+        bool called = false;
+        var bin = new PurgeBin(path)
+        {
+            DeleteFromLibrary = (plan, verify, _) =>
+            {
+                called = true;
+                var file = plan.Tracks.Single();
+                verify(file);
+                Check(file.Path == managed && plan.Name.StartsWith("Music-Sync purge "), "Only the approved file can be removed");
+                File.Move(managed, managed + ".recycled");
+                return Task.CompletedTask;
+            }
+        };
+        async Task Blocked(string token, string expected)
+        {
+            try { await bin.RemoveAsync(pending, token, ct); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException && ex.Message.Contains(expected) &&
+                !called && File.Exists(managed)) { return; }
+            throw new Exception("Unsafe purge accepted.");
+        }
+        await Blocked("", "Confirm removal");
+        catalog.Count = 1;
+        await Blocked("REMOVE", "unavailable");
+        catalog.Album = Catalog.Addition;
+        await Blocked("REMOVE", "still be needed");
+        catalog.Album = "";
+        catalog.Count = 0;
+        bin.Keep(pending);
+        c = Config.Load(path);
+        Check(c.IndividualSongs.Single().Id == "new" && c.Collections.Single() == album &&
+            PurgeBin.Songs(Journal.Load(c)).Count == 0, "Save restores a manual selection and preserves tracked sources");
+        await Blocked("REMOVE", "selection changed");
+        engine = new Engine(c);
+        await engine.RunAsync(Mode.Sync, ct: ct);
+        c.IndividualSongs.Clear();
+        c.Save(path);
+        await engine.RunAsync(Mode.Sync, ct: ct);
+        pending = PurgeBin.Songs(Journal.Load(c));
+        string hash = pending.Single().OutputHash;
+        journal = Journal.Load(c);
+        journal.Tracks["new"].OutputHash = "changed";
+        journal.Save(c);
+        pending = PurgeBin.Songs(journal);
+        await Blocked("REMOVE", "file changed");
+        journal.Tracks["new"].OutputHash = hash;
+
+        string extra = Path.Combine(c.AppleMusic.MediaFolder, "extra.m4a");
+        await Audio.RunAsync(c.Tools.FFmpeg, ["-nostdin", "-v", "error", "-i", managed, "-c", "copy",
+            "-metadata", "title=Extra", extra], "Cannot create extra bin fixture", ct);
+        journal.Tracks["extra"] = new Song
+        {
+            Track = new() { Id = "extra", Title = "Extra", Artist = "Fixture Artist", Album = "Fixture Album", Duration = 1 },
+            Stage = "Confirmed", SubmittedUtc = DateTime.UtcNow.ToString("O"), Destination = extra, OutputHash = Imports.Hash(extra),
+            PendingRemoval = true
+        };
+        journal.Save(c);
+        var interrupted = new PurgeBin(path)
+        {
+            DeleteFromLibrary = (plan, verify, _) =>
+            {
+                Check(plan.Tracks.Count == 2, "Both approved files should be in the temporary playlist");
+                verify(plan.Tracks.Single(m => m.Path == extra));
+                File.Move(extra, extra + ".recycled");
+                throw new IOException("Simulated interruption");
+            }
+        };
+        try { await interrupted.RemoveAsync(PurgeBin.Songs(journal), "REMOVE", ct); throw new Exception("Missed interruption"); }
+        catch (IOException ex) when (ex.Message == "Simulated interruption") { }
+        pending = PurgeBin.Songs(Journal.Load(c));
+        Check(pending.Single().Track.Id == "new" && !Journal.Load(c).Tracks["extra"].PendingRemoval,
+            "Interrupted removal leaves the remaining file in the bin");
+        await bin.RemoveAsync(pending, "REMOVE", ct);
+        Check(called && !File.Exists(managed) && File.Exists(existing) && PurgeBin.Songs(Journal.Load(c)).Count == 0 &&
+            Library.Load(c).Files.Single(f => f.Path == managed).MissingSince != null, "Confirmed removal records missing history");
+        File.Move(managed + ".recycled", managed);
+    }
+
+    private static async Task ServeAsync(TcpListener listener, string source, Func<int> nextDownload, Catalog catalog, CancellationToken ct)
     {
         while (true)
         {
@@ -330,6 +485,7 @@ public static class EngineChecks
                 await stream.WriteAsync(audio, ct);
                 continue;
             }
+            var form = new string(body).Split('&');
             string payload = request switch
             {
                 "POST /rest/ping.view HTTP/1.1" => """
@@ -340,6 +496,35 @@ public static class EngineChecks
                     """,
                 "POST /rest/search3.view HTTP/1.1" when new string(body).Contains("query=New+%2B+Track") => """
                     "searchResult3":{"song":[{"id":"new","title":"New Track","artist":"Fixture Artist","album":"Fixture Album"}]}
+                    """,
+                "POST /rest/search3.view HTTP/1.1" when form.Contains("albumCount=50") && form.Contains("albumOffset=50") && form.Contains("songCount=0") => """
+                    "searchResult3":{"album":[{"id":"same","name":"Fixture Album","artist":"Fixture Artist"}]}
+                    """,
+                "POST /rest/search3.view HTTP/1.1" when form.Contains("artistCount=50") && form.Contains("artistOffset=0") && form.Contains("albumCount=0") => """
+                    "searchResult3":{"artist":[{"id":"same","name":"Fixture Artist"}]}
+                    """,
+                "POST /rest/search3.view HTTP/1.1" when form.Contains("query=Fixture+Artist") && form.Contains("songOffset=0") =>
+                    "\"searchResult3\":{\"song\":" + System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(0, 50)
+                        .Select(i => new { id = $"wrong{i}", artistId = "other", artist = "Fixture Artist" })) + "}",
+                "POST /rest/search3.view HTTP/1.1" when form.Contains("query=Fixture+Artist") && form.Contains("songOffset=50") =>
+                    "\"searchResult3\":{\"song\":[" + Catalog.Addition + "]}",
+                "POST /rest/getArtist.view HTTP/1.1" when form.Contains("id=same") && catalog.NewRelease => """
+                    "artist":{"id":"same","name":"Fixture Artist","albumCount":3,"album":[{"id":"same"},{"id":"compilation"},{"id":"fresh-album"}]}
+                    """,
+                "POST /rest/getArtist.view HTTP/1.1" when form.Contains("id=same") => """
+                    "artist":{"id":"same","name":"Fixture Artist","albumCount":2,"album":[{"id":"same"},{"id":"compilation"}]}
+                    """,
+                "POST /rest/getAlbum.view HTTP/1.1" when form.Contains("id=same") =>
+                    "\"album\":{\"id\":\"same\",\"name\":\"Fixture Album\",\"artistId\":\"same\",\"songCount\":" +
+                    catalog.Count + ",\"song\":[" + catalog.Album + "]}",
+                "POST /rest/getAlbum.view HTTP/1.1" when form.Contains("id=compilation") => """
+                    "album":{"id":"compilation","name":"Various","artistId":"other","songCount":1,"song":[{"id":"unrelated","artistId":"other"}]}
+                    """,
+                "POST /rest/getAlbum.view HTTP/1.1" when form.Contains("id=fresh-album") => """
+                    "album":{"id":"fresh-album","name":"Fresh","artistId":"other","artists":[{"id":"same"}],"songCount":1,"song":[{"id":"fresh","artistId":"other"}]}
+                    """,
+                "POST /rest/getSong.view HTTP/1.1" when catalog.MissingSong => """
+                    "song":{"id":"wrong"}
                     """,
                 "POST /rest/getSong.view HTTP/1.1" when new string(body).Contains("id=missing") => """
                     "song":{"id":"other"}

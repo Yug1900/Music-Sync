@@ -35,6 +35,7 @@ public sealed class RunReport
         public int Selected { get; set; }
         public int Submitted { get; set; }
         public int ImportsConfirmed { get; set; }
+        public int InPurgeBin { get; set; }
         public List<string> Warnings { get; set; } = [];
     }
     public Counters Counts { get; set; } = new();
@@ -62,6 +63,7 @@ public sealed class RunReport
         NextAction = Fatal != "" ? "Resolve the error, then try again." :
             mode == Mode.Preview ? $"{Counts.Selected} ready for import. No audio or journal was changed." :
             Partial ? "Check Sources and Review. Available sources were processed. Retry on the next sync." :
+            Result.Status == "Success" && Counts.InPurgeBin > 0 ? $"Review the Purge bin ({Counts.InPurgeBin}). No library songs were deleted." :
             Result.Status == "Success" ? "Check your device capacity and selection in Apple Devices before syncing manually." :
             "Open Review for pending handoffs, failures and uncertain matches.";
         var membership = state.Membership();
@@ -154,10 +156,13 @@ public sealed class Engine(Config c, IProgress<SyncProgress>? progress = null)
             var sources = await Navidrome.ReadSourcesAsync(c, journal, report, ct);
             using var tracker = mode == Mode.Sync ? new MediaChangeTracker(c.AppleMusic.MediaFolder) : null;
             var index = await Audio.ScanAsync(c, progress, ct);
-            journal.Snapshots = sources;
+            journal.ReplaceSources(sources);
             report.Diagnostics.Add($"{index.Count} managed files scanned. {journal.ActiveTracks().Count()} distinct songs selected.");
             progress?.Report(new("Matching songs"));
             report.Counts.ImportsConfirmed = match.Reconcile(journal, index);
+            report.Counts.InPurgeBin = PurgeBin.Songs(journal).Count;
+            if (report.Counts.InPurgeBin > 0)
+                report.Diagnostics.Add($"Purge bin after {(mode == Mode.Preview ? "a proposed sync" : "checking sources")} · {report.Counts.InPurgeBin} awaiting review. No music was deleted.");
             var mirrors = new List<Snapshot>();
             foreach (var source in sources.Where(s => !s.Unavailable && s.AppleName != null))
             {

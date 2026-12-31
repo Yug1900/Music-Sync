@@ -15,7 +15,11 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
     [DllImport("user32.dll")] static extern nint OpenInputDesktop(int flags, bool inherit, int access);
     [DllImport("user32.dll")] static extern bool CloseDesktop(nint desktop);
 
-    internal static Task UpdateAsync(PlaylistSync plan, CancellationToken ct) => Task.Run(() =>
+    internal static Task UpdateAsync(PlaylistSync plan, CancellationToken ct) => RunAsync(plan, null, ct);
+
+    internal static Task PurgeAsync(PlaylistSync plan, Action<Media> verify, CancellationToken ct) => RunAsync(plan, verify, ct);
+
+    static Task RunAsync(PlaylistSync plan, Action<Media>? purge, CancellationToken ct) => Task.Run(() =>
     {
         using var gate = new Mutex(false, @"Local\MusicSync.ApplePlaylist");
         try
@@ -28,7 +32,7 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
             CheckDesktop();
             using var current = Process.GetCurrentProcess();
             using var app = Process.GetProcessesByName("AppleMusic").SingleOrDefault(p => p.SessionId == current.SessionId);
-            if (app == null) throw new IOException("Apple Music is unavailable.");
+            if (app == null) throw new IOException("Open Apple Music and try again.");
             // MainWindowHandle can point to an untitled flyout after scrolling a playlist.
             var match = new AndCondition(Is(Element.ProcessIdProperty, app.Id),
                 Is(Element.ClassNameProperty, "WinUIDesktopWin32WindowClass"));
@@ -44,12 +48,16 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
                     for (int i = 0; i < 50 && IsIconic(window); i++) Thread.Sleep(100);
                     if (IsIconic(window)) throw new IOException("Could not restore Apple Music.");
                 }
-                new ApplePlaylist(main, plan, ct).Update();
+                var playlist = new ApplePlaylist(main, plan, ct);
+                playlist.Update();
+                if (purge != null) playlist.Purge(purge);
             }
             finally { if (minimized && !app.HasExited) ShowWindowAsync(window, 7); }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (purge != null)
+                throw new IOException($"Removal stopped. {ex.Message} Check Apple Music and the temporary playlist “{plan.Name}” before retrying.", ex);
             throw new IOException("Apple Music playlist update incomplete. " + ex.Message + " Music-Sync will retry on the next sync.", ex);
         }
         finally { gate.ReleaseMutex(); }
@@ -271,6 +279,52 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
 
     const string DeletePrompt = "Are you sure you want to delete this playlist from your library?";
 
+    bool Prompt(string message) => Id("AskUserExplanation")?.Current.Name == message ||
+        main.FindFirst(TreeScope.Descendants, Named(ControlType.Window, message)) != null;
+
+    void Purge(Action<Media> verify)
+    {
+        // This newly verified, private playlist was built from the exact paths approved in the bin.
+        var remaining = plan.Tracks.ToList();
+        while (remaining.Count > 0)
+        {
+            CheckDesktop();
+            var rows = Rows();
+            if (!Selected() || rows.Count != remaining.Count || Id("PrimaryButton") != null ||
+                Id("TransportControl_PlayPauseStop")?.Current.Name != "Play")
+                throw new IOException("The playlist or playback state changed.");
+            var row = rows[^1];
+            string name = RowName(rows, rows.Count - 1);
+            var media = remaining.SingleOrDefault(m => Matches(name, m)) ??
+                throw new IOException("Could not identify the selected song.");
+            verify(media);
+            More(row);
+            var delete = Wait(() => Menu("Delete from Library"), "the song delete action");
+            if (!Selected() || row.Current.Name != name) throw new IOException("The selected song changed.");
+            Click(delete);
+            var confirm = Wait(() => Id("PrimaryButton"), "the song deletion prompt");
+            if (confirm.Current.Name != "Delete" || !Selected() || row.Current.Name != name ||
+                !Prompt("Are you sure you want to delete this item from your library?"))
+                throw new IOException("Unexpected song deletion prompt.");
+            verify(media);
+            Click(confirm);
+            var next = Wait(() => !File.Exists(media.Path) ? main :
+                main.FindFirst(TreeScope.Descendants, Named(ControlType.Button, "Move to the Recycle Bin")), "a Recycle Bin choice");
+            if (next != main)
+            {
+                if (!Selected() || !(Prompt("Do you want to move the selected item to the Recycle Bin or keep it in the Media folder?") ||
+                    Prompt("Do you want to move the selected item to the Recycle Bin, or keep it in the Media folder?")))
+                    throw new IOException("Unexpected file removal prompt.");
+                verify(media);
+                Click(next);
+            }
+            remaining.Remove(media);
+            Wait(() => !File.Exists(media.Path) && Id("PrimaryButton") == null && Selected() && Rows().Count == remaining.Count
+                ? main : null, "removal of the song and its file", 20);
+        }
+        Rebuild([]);
+    }
+
     Changes ReadChanges(out List<Element> rows, out List<string> names)
     {
         var items = Rows();
@@ -315,9 +369,7 @@ internal sealed class ApplePlaylist(Element main, PlaylistSync plan, Cancellatio
         if (!SafeToDelete()) throw new IOException("Playlist selection changed.");
         Click(delete);
         var confirm = Wait(() => Id("PrimaryButton"), "the playlist deletion prompt");
-        if (confirm.Current.Name != "Delete" || !SafeToDelete() ||
-            (Id("AskUserExplanation")?.Current.Name != DeletePrompt &&
-             main.FindFirst(TreeScope.Descendants, Named(ControlType.Window, DeletePrompt)) == null))
+        if (confirm.Current.Name != "Delete" || !SafeToDelete() || !Prompt(DeletePrompt))
             throw new IOException("Unexpected playlist deletion prompt.");
         Click(confirm);
         Wait(() => Id("PrimaryButton") == null && Id(plan.Link.AppleId) == null && Sidebar() == null ? main : null,

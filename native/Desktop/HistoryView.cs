@@ -73,7 +73,8 @@ internal static class HistoryView
                 Grid.SetColumn(detail,1);
                 grid.Children.Add(detail);
                 var value = Ui.Text((run == null ? "Report" : !recent || !ok ? run.Result.Status :
-                    run.Counts.ImportsConfirmed > 0 ? $"{run.Counts.ImportsConfirmed} added" : "No changes") + "     ›", "Caption");
+                    run.Counts.ImportsConfirmed > 0 ? $"{run.Counts.ImportsConfirmed} added" :
+                    run.Counts.InPurgeBin > 0 ? $"{run.Counts.InPurgeBin} in bin" : "No changes") + "     ›", "Caption");
                 Grid.SetColumn(value,2);
                 grid.Children.Add(value);
                 var button = Ui.Action("", () => Open(path));

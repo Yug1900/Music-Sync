@@ -32,11 +32,14 @@ public sealed class Track
     [JsonIgnore] public bool CanDownload => OriginalSize > 0 && (Extra?.TryGetValue("suffix", out var suffix) == true
         ? suffix.ToString().Equals("flac", StringComparison.OrdinalIgnoreCase)
         : Path.EndsWith(".flac", StringComparison.OrdinalIgnoreCase));
+
+    public Track Selection() => new() { Id = Id, Artist = Artist, Title = Title, Album = Album };
 }
 
 public sealed class Snapshot
 {
     public string PlaylistId { get; set; } = "";
+    public string CollectionKey { get; set; } = "";
     public string Name { get; set; } = "";
     public string LegacyName { get; set; } = "";
     [JsonIgnore] public string? AppleName { get; set; }
@@ -47,4 +50,5 @@ public sealed class Snapshot
     public string ServerVersion { get; set; } = "";
     public string ApiVersion { get; set; } = "";
     public List<Track> Entries { get; set; } = [];
+    [JsonIgnore] public IEnumerable<string> SelectedIds => Entries.Select(t => t.Id).Concat(UnavailableSongs);
 }

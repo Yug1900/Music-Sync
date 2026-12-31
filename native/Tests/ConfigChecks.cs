@@ -77,10 +77,18 @@ public static class ConfigChecks
             Check(download.AppleMusic.SyncPlaylist && download.Source.DownloadFromNavidrome && download.Source.Root == partial.Source.Root &&
                 download.Source.ApiPathPrefix == partial.Source.ApiPathPrefix, "Download mode preserves SMB settings");
             partial = partial.SaveSources(path, [new("road", "Road/Trip", true, "Trip"), new("work", "Workout")],
-                [new() { Id = "song", Title = "Test" }]);
+                [new() { Id = "song", Title = "Test" }],
+                [new(SourceKind.Artist, "abc", "Guest"), new(SourceKind.Album, "abc", "Record", false)]);
             var updated = Config.Load(path);
             Check(updated.Playlists.SequenceEqual(partial.Playlists) && updated.IndividualSongs.Single().Id == "song" &&
                 File.ReadAllText(path + ".v1.bak").Contains("Partial setup"), "Source settings and pre-upgrade backup survive restart");
+            Check(updated.Collections.SequenceEqual(partial.Collections) && updated.Collections[0].CountRemovals &&
+                !updated.Collections[1].CountRemovals, "Track album and artist IDs independently with removal preferences");
+            updated.Collections.Add(updated.Collections[0] with { CountRemovals = false });
+            Expect<InvalidDataException>(() => updated.Save(path));
+            updated.Collections = [new(SourceKind.Song, "bad", "Not a collection")];
+            Expect<InvalidDataException>(() => updated.Save(path));
+            updated.Collections.Clear();
             updated.IndividualSongs.Add(new() { Id = "song" });
             Expect<InvalidDataException>(() => updated.Save(path));
             File.WriteAllText(path, "{\"Navidrome\":{\"AllowHttp\":\"false\"}}");

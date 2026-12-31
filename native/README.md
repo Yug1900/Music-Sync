@@ -23,7 +23,7 @@ Back up your library and sync state. Start with one small playlist.
 | **Music-Sync → Settings → Server** | Enter the server URL and a dedicated non-admin login. Choose **Test connection**. |
 | **Folders** | Under **Download mode**, choose **SMB or local folder** (default) or **Navidrome (Subsonic)**. Use **Find folders** or **Browse** to select the Media folder and its existing automatic import folder. |
 | **Settings** | Confirm Apple Music’s copy setting, select **Check setup**, then save. |
-| **Sources** | Choose **Add playlist** or **Individual Songs → Search Navidrome**. Select one or more songs and choose **Add**. |
+| **Sources** | Choose **Add playlist**, or open **Individual Songs**, **Albums** or **Artists** and choose **Search Navidrome**. Select one or more results and choose **Add**. |
 
 Navidrome mode hides the source folder and path prefix. Switch back to SMB to see your saved values. Direct downloads require download permission and a file size for each FLAC. With sources selected, **Check setup** reads the start of one FLAC. **Preview** checks metadata without downloading music. **Sync now** downloads and validates missing tracks. If large downloads time out, increase **Server → Connection options → Request timeout**.
 
@@ -47,12 +47,24 @@ For tag-based paths, Music-Sync looks for one FLAC matching the server byte coun
 
 ### Sources and Library
 
-- **Add** saves the selection. The next **Sync now** or scheduled run checks all sources together. You can use individual songs without selecting a playlist. They stay selected until removed and never create a separate Apple Music playlist.
+- **Add** saves the selection. The next **Sync now** or scheduled run checks all sources together. Individual songs, albums and artists work without a playlist and never create a mirror playlist.
+- **Albums** follows the selected Navidrome album ID. **Artists** checks the artist’s albums, including new releases, and songs credited to that artist in Navidrome search. Guest appearances require artist ID credits. A name in the song title alone does not count.
+- **Count removals** starts on for each album or artist. Turn it off when adding a selection or use **Edit** later. With it off, earlier songs stay selected by ID even if they leave the album or artist. Turning it back on uses the current membership at the next successful check. A failed or incomplete album or artist request keeps the previous membership for retry.
 - When several sources share one Navidrome song ID, Music-Sync uses one import record. A matching local song can satisfy every selection. Review uncertain matches before importing. Different IDs for the same recording can still produce duplicates.
 - A failed playlist request leaves its previous membership and Apple Music playlist intact. The other sources continue. See **History** for each source and retry after checking **Sources**. Removing an entry from one playlist keeps it synced while another source includes it.
 - **Library** shows supported files found under the Apple Music Media folder, excluding the automatic import folder. Choose **Refresh library** to check matches without importing. **Unlinked** means no saved Navidrome match. It does not prove who added the song.
 - A complete scan records first and last sightings and marks absent files **Missing**. An incomplete scan leaves the previous history intact. Cloud-only songs, files elsewhere and changes to Apple Music database entries alone are invisible to this scan.
-- Removing the last source for a song stops automatic restoration. The library copy and history remain. Missing songs that are still selected can be imported again after matching and verification checks.
+- Removing the last source for a song stops automatic restoration. Missing songs that are still selected can be imported again after matching and verification checks.
+
+### Purge bin
+
+When a song loses its last source, sync or **Check sources again** puts the verified Music-Sync import in the **Purge bin**. This includes removing a source yourself. The file stays in Apple Music. Preview only reports what would happen. Pre-existing library matches stay out of the bin. If a selection needs the song again, the next check takes it out of the bin.
+
+1. Choose **Song**, **Album** or **Artist** under **View by**. Select one or more rows. Groups include only songs in the bin. A guest track can appear under multiple artists and counts once when selected.
+2. **Save as individual songs** adds the selected IDs to **Sources → Individual Songs**. If a song has disappeared from Navidrome, the local copy remains but restoring it requires the original ID to be available again.
+3. To remove imports, open Apple Music in English on an unlocked desktop, leave it idle and choose **Remove from Apple Music**. Check the songs and paths, then type `REMOVE`. Removal affects library playlists and can carry over to synced devices. Navidrome originals stay in place.
+
+Music-Sync rechecks all sources and the local copies before removal. Unavailable sources, ambiguous matches, a changed file or a returning selection block removal. A temporary playlist can replace the playback queue and briefly play audio. Music-Sync asks Apple Music to move files to the Recycle Bin when prompted. If the operation stops, inspect Apple Music for unfinished prompts or a temporary **Music-Sync purge** playlist before trying again. Remaining imports stay in the bin.
 
 ### Optional playlist sync
 

@@ -153,7 +153,7 @@ public sealed class SettingsPage : UserControl
         var connection = Button("Test connection", async () => await CheckAsync(true));
         connection.IsEnabled = readable;
         fields.Children.Add(connection);
-        Caption("Manage playlists, Apple Music names and individual songs in Sources.");
+        Caption("Manage playlists, individual songs, albums and artists in Sources.");
 
         Options("Connection options", () =>
         {

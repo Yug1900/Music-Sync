@@ -24,6 +24,7 @@ public sealed class Song
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ImportRenameFrom { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ManualImport { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool MissingDestination { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool PendingRemoval { get; set; }
     [JsonExtensionData] public Dictionary<string,JsonElement> Extra { get; set; } = [];
 
     [JsonIgnore] public bool HandedOff => !string.IsNullOrEmpty(Import) || !string.IsNullOrEmpty(SubmittedUtc);
@@ -67,8 +68,21 @@ public sealed class Journal
 
     public IEnumerable<Song> Current() => ActiveTracks().Select(t => Tracks[t.Id]);
 
+    internal void ReplaceSources(List<Snapshot> sources)
+    {
+        // Failed requests and unavailable individual songs still reserve their IDs.
+        var selected = sources.SelectMany(s => s.SelectedIds).ToHashSet();
+        foreach (var id in Snapshots.SelectMany(s => s.SelectedIds).Except(selected))
+            if (Tracks.TryGetValue(id, out var song) && !string.IsNullOrEmpty(song.SubmittedUtc))
+                song.PendingRemoval = true;
+        foreach (var id in selected)
+            if (Tracks.TryGetValue(id, out var song)) song.PendingRemoval = false;
+        Snapshots = sources;
+    }
+
     public Dictionary<string,string> Membership() => Snapshots
-        .SelectMany(s => s.Entries.Select(t => (t.Id, Name: s.Unavailable ? s.Name + " (unavailable)" : s.Name)))
+        .SelectMany(s => s.Entries.Select(t => (t.Id, Name: s.Unavailable ? s.Name + " (unavailable)" : s.Name))
+            .Concat(s.UnavailableSongs.Select(id => (Id: id, Name: s.Name + " (unavailable)"))))
         .GroupBy(x => x.Id).ToDictionary(g => g.Key, g => string.Join(", ", g.Select(x => x.Name).Distinct()));
 
     internal static IDisposable Lock(Config c)
@@ -111,7 +125,8 @@ public sealed class Journal
             journal.migrating = true;
         }
         if (journal.Tracks is null || journal.Snapshots == null || journal.ApplePlaylists == null ||
-            journal.Snapshots.Any(s => s?.Entries == null || s.Entries.Any(t => t == null || string.IsNullOrEmpty(t.Id) || !journal.Tracks.ContainsKey(t.Id))) ||
+            journal.Snapshots.Any(s => s?.Entries == null || s.UnavailableSongs == null || s.UnavailableSongs.Any(string.IsNullOrWhiteSpace) ||
+                s.Entries.Any(t => t == null || string.IsNullOrEmpty(t.Id) || !journal.Tracks.ContainsKey(t.Id))) ||
             journal.Tracks.Any(pair => string.IsNullOrEmpty(pair.Key) || pair.Value?.Track?.Id != pair.Key ||
             pair.Value.Candidates is null || pair.Value.Stage is not ("Confirmed" or "Review" or "Ambiguous" or "Unresolved" or
                 "Eligible" or "Failed" or "CopyInProgress" or "CopyComplete" or "TranscodeInProgress" or "TranscodeComplete" or "Submitted" or "SubmissionInProgress") ||

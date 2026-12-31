@@ -12,6 +12,14 @@ public sealed record PlaylistSource(string Id, string Name, bool AutoAdd = false
     [JsonIgnore] public string Target => string.IsNullOrWhiteSpace(AppleName) ? Name : AppleName.Trim();
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<SourceKind>))]
+public enum SourceKind { Playlist, Song, Album, Artist }
+
+public sealed record CollectionSource(SourceKind Kind, string Id, string Name, bool CountRemovals = true)
+{
+    [JsonIgnore] public string Key => $"{Kind}:{Id}";
+}
+
 public sealed class Config
 {
     private static readonly JsonSerializerOptions Json = new()
@@ -29,26 +37,38 @@ public sealed class Config
     public string PlaylistName { get; set; } = "";
     public List<PlaylistSource> Playlists { get; set; } = [];
     public List<Track> IndividualSongs { get; set; } = [];
+    public List<CollectionSource> Collections { get; set; } = [];
 
-    [JsonIgnore] public bool HasSources => Playlists.Count != 0 || IndividualSongs.Count != 0 || !string.IsNullOrWhiteSpace(PlaylistName);
-    [JsonIgnore] public string SourceSummary => !HasSources ? "Choose music in Sources" :
-        Playlists.Count == 0 && IndividualSongs.Count == 0 ? PlaylistName :
-        $"{Playlists.Count} playlist{(Playlists.Count == 1 ? "" : "s")} · {IndividualSongs.Count} song{(IndividualSongs.Count == 1 ? "" : "s")}";
+    [JsonIgnore] public bool HasSources => Playlists.Count != 0 || IndividualSongs.Count != 0 ||
+        Collections.Count != 0 || !string.IsNullOrWhiteSpace(PlaylistName);
+    [JsonIgnore] public string SourceSummary
+    {
+        get
+        {
+            if (!HasSources) return "Choose music in Sources";
+            if (Playlists.Count == 0 && IndividualSongs.Count == 0 && Collections.Count == 0) return PlaylistName;
+            (int Count, string Name)[] counts = [(Playlists.Count, "playlist"), (IndividualSongs.Count, "song"),
+                (Collections.Count(s => s.Kind == SourceKind.Album), "album"),
+                (Collections.Count(s => s.Kind == SourceKind.Artist), "artist")];
+            return string.Join(" · ", counts.Where(x => x.Count > 0).Select(x => $"{x.Count} {x.Name}{(x.Count == 1 ? "" : "s")}"));
+        }
+    }
 
     public List<PlaylistSource> Selections(Journal journal)
     {
         if (Playlists.Count != 0 || string.IsNullOrWhiteSpace(PlaylistName)) return Playlists;
-        var prior = journal.Snapshots.FirstOrDefault(p => p.Name == PlaylistName || p.LegacyName == PlaylistName);
+        var prior = journal.Snapshots.FirstOrDefault(p => p.PlaylistId != "" && (p.Name == PlaylistName || p.LegacyName == PlaylistName));
         return [new(prior?.PlaylistId ?? "", PlaylistName, AppleMusic.SyncPlaylist)];
     }
 
-    public Config SaveSources(string path, List<PlaylistSource> playlists, List<Track> songs)
+    public Config SaveSources(string path, List<PlaylistSource> playlists, List<Track> songs, List<CollectionSource>? collections = null)
     {
         var next = (Config)MemberwiseClone();
         next.PlaylistName = "";
         next.AppleMusic = AppleMusic with { SyncPlaylist = false };
         next.Playlists = playlists;
         next.IndividualSongs = songs;
+        next.Collections = collections ?? Collections;
         next.Save(path);
         return next;
     }
@@ -217,8 +237,7 @@ public sealed class Config
             bool replacing = loadedPath is not null && path.Equals(loadedPath, StringComparison.OrdinalIgnoreCase);
             if (replacing)
             {
-                if (!File.Exists(path) || !SHA256.HashData(ReadProtected(path)).AsSpan().SequenceEqual(fingerprint))
-                    throw new IOException("The configuration changed outside this window. Reopen it before saving.");
+                CheckCurrent();
                 string? backup = legacySelection && PlaylistName.Length == 0 ? path + ".v1.bak" : null;
                 if (backup != null) MusicSync.Paths.Safe(backup);
                 File.Replace(temporary, path, backup);
@@ -238,6 +257,12 @@ public sealed class Config
             try { File.Delete(temporary); }
             finally { gate.ReleaseMutex(); }
         }
+    }
+
+    internal void CheckCurrent()
+    {
+        if (loadedPath == null || !File.Exists(loadedPath) || !SHA256.HashData(ReadProtected(loadedPath)).AsSpan().SequenceEqual(fingerprint))
+            throw new IOException("The configuration changed outside this window. Reopen it before continuing.");
     }
 
     public Config Expanded()
@@ -265,7 +290,10 @@ public sealed class Config
         if (Playlists.Any(p => p == null || string.IsNullOrWhiteSpace(p.Id) || string.IsNullOrWhiteSpace(p.Name)) ||
             Playlists.DistinctBy(p => p.Id).Count() != Playlists.Count ||
             IndividualSongs.Any(t => t == null || string.IsNullOrWhiteSpace(t.Id)) ||
-            IndividualSongs.DistinctBy(t => t.Id).Count() != IndividualSongs.Count)
+            IndividualSongs.DistinctBy(t => t.Id).Count() != IndividualSongs.Count ||
+            Collections.Any(s => s == null || s.Kind is not (SourceKind.Album or SourceKind.Artist) ||
+                string.IsNullOrWhiteSpace(s.Id) || string.IsNullOrWhiteSpace(s.Name)) ||
+            Collections.DistinctBy(s => s.Key).Count() != Collections.Count)
             throw new InvalidDataException("Invalid or duplicate source. Check Sources.");
     }
 

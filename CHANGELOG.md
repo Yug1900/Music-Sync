@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0 (2026-12-31)
+
+- In **Sources → Albums** or **Artists**, search Navidrome and select one or more results. Every sync checks for new songs and releases. Artist selections include guest appearances credited by Navidrome.
+- **Count removals** is on by default. Turn it off for any album or artist to keep earlier selections. A song stays synced while another source needs it.
+- Review imports that lose their last source in the **Purge bin**. View by song, album or artist, then save your choices as individual songs or confirm removal from Apple Music. Scheduled runs never delete library songs. Pre-existing matches and Navidrome originals stay in place.
+
 ## 1.7.3 (2026-12-29)
 
 - Fixed a source lookup failure when a FLAC filename has an outdated track or disc number. Music-Sync now uses the embedded number when it matches Navidrome and the file size matches. Choose **Review → Check matches again**, then **Sync now** to retry the playlist.

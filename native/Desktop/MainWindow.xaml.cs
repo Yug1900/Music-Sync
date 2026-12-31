@@ -144,7 +144,7 @@ public partial class MainWindow : Window
             if (!localRun || latest.Running || finished) state = latest;
             if (finished)
             {
-                if (currentPage is "Overview" or "Review" or "History" or "Library") Go(currentPage);
+                if (currentPage is "Overview" or "Review" or "History" or "Library" or "Purge bin") Go(currentPage);
                 if (!IsActive && tray != null) tray.ShowBalloonTip(4500, "Music-Sync", state.Result + "  " + state.Detail, Forms.ToolTipIcon.Info);
                 UpdateSchedule();
             }
@@ -270,7 +270,7 @@ public partial class MainWindow : Window
         if (!force && Page.Content is SettingsPage old && !old.CanLeave()) return false;
         try
         {
-            if (name is "Sources" or "Library" && Config == null) name = "Settings";
+            if (name is "Sources" or "Library" or "Purge bin" && Config == null) name = "Settings";
             if (name is "Settings" or "Sources" && (localRun || state.Running)) throw new InvalidOperationException("Wait for the current run to finish before changing the configuration.");
             FrameworkElement next = name switch
             {
@@ -281,6 +281,7 @@ public partial class MainWindow : Window
                 "Schedule" => new SchedulePage(App.Integration, UpdateSchedule),
                 "History" => HistoryView.Create(this),
                 "Review" => new ReviewPage(this),
+                "Purge bin" => new PurgeBinPage(this, ReadConfig),
                 _ => HelpPage()
             };
             next.SetResourceReference(ForegroundProperty, "Text");
@@ -335,7 +336,7 @@ public partial class MainWindow : Window
             }, App.Palette == theme ? "Primary" : null));
         panel.Children.Add(choices);
         panel.Children.Add(Ui.Text("Prepare your iPod","Section",26));
-        panel.Children.Add(Ui.Text("1. In Apple Music > Settings > Files, enable copying to the media folder. In Music-Sync Settings, check the server and folders. Choose playlists or songs in Sources.\n\n" +
+        panel.Children.Add(Ui.Text("1. In Apple Music > Settings > Files, enable copying to the media folder. In Music-Sync Settings, check the server and folders. Choose playlists, songs, albums or artists in Sources.\n\n" +
             "2. Preview compares your selections with local files. Sync now prepares missing songs and waits for Apple Music. Review lists uncertain matches and pending imports.\n\n" +
             "3. After verification, check space and selections in Apple Devices. Press Sync there to transfer music to your iPod.", null, 12));
         panel.Children.Add(Ui.Text("Diagnostics","Section",24));
